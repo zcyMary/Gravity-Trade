@@ -9,6 +9,7 @@ from pandas.api.types import is_numeric_dtype
 
 from gravity_trade.data import (
     BUSINESS_COLUMNS,
+    COLUMNS,
     DISTANCE_COLUMNS,
     EDA_COLUMNS,
     GEOGRAPHY,
@@ -20,6 +21,7 @@ from gravity_trade.feature_metadata import FEATURE_METADATA
 from gravity_trade.paths import RAW
 from gravity_trade.preprocessing import FEATURES, lagged_links
 
+MISSING_THRESHOLD = 90.0
 BINARY = (
     *GEOGRAPHY,
     "fta_wto",
@@ -292,6 +294,46 @@ def source_columns(raw_dir: Path = RAW) -> list[str]:
     """
     with ZipFile(raw_dir / RELEASE) as zipped, zipped.open("Gravity_V202211.csv") as f:
         return list(pd.read_csv(f, nrows=0).columns)
+
+
+def missing_screen(
+    raw_dir: Path = RAW,
+    years: tuple[int, int] = (1995, 2020),
+    threshold: float = MISSING_THRESHOLD,
+) -> pd.DataFrame:
+    """Screen every source column by its share of empty cells.
+
+    The archive is read in chunks of rows and only empty-cell counts are kept,
+    so the full file is never held in memory. A cell is missing only when it
+    is empty; zero is a recorded value.
+
+    Args:
+        raw_dir: Directory that holds the pinned CEPII archive.
+        years: Inclusive first and last years of the rows to screen.
+        threshold: Percentage of empty cells above which a column is dropped.
+
+    Returns:
+        One row per source column in file order with its empty cells, their
+        percentage, whether it exceeds threshold, and how load_data uses it.
+    """
+    empty = pd.Series(0, index=source_columns(raw_dir))
+    rows = 0
+    with ZipFile(raw_dir / RELEASE) as zipped, zipped.open("Gravity_V202211.csv") as f:
+        for chunk in pd.read_csv(f, chunksize=200_000, low_memory=False):
+            chunk = chunk.loc[chunk.year.between(*years)]
+            empty += chunk.isna().sum()
+            rows += len(chunk)
+    table = pd.DataFrame({"empty": empty, "missing_pct": 100 * empty / rows})
+    table["over_threshold"] = table.missing_pct.gt(threshold)
+    table["loaded_for"] = [
+        "modelling"
+        if name in COLUMNS
+        else "EDA only"
+        if name in EDA_COLUMNS
+        else "not read"
+        for name in table.index
+    ]
+    return table
 
 
 def _kind(values: pd.Series) -> str:
