@@ -28,7 +28,6 @@ GEOGRAPHY = [
 POLICY = [
     "fta_wto",
     "diplo_disagreement",
-    "rta_type",
     *[f"{item}_{side}" for side in SIDES for item in ("gatt", "wto", "eu")],
 ]
 MIRROR_COLUMNS = [
