@@ -276,6 +276,78 @@ def source_columns(raw_dir: Path = RAW) -> list[str]:
         return list(pd.read_csv(f, nrows=0).columns)
 
 
+def dataset_shapes(
+    raw: pd.DataFrame, data: pd.DataFrame, raw_dir: Path = RAW
+) -> pd.DataFrame:
+    """Compare the size and year span of the source file, loaded rows and sample.
+
+    Only the year column of the source file is read, in chunks of rows.
+
+    Args:
+        raw: Raw CEPII records returned by load_data.
+        data: Prepared observations returned by clean.
+        raw_dir: Directory that holds the pinned CEPII archive.
+
+    Returns:
+        Rows, columns and first and last year of the CEPII source file, the
+        loaded raw data and the modelling sample.
+    """
+    rows, first, last = 0, [], []
+    with ZipFile(raw_dir / RELEASE) as zipped, zipped.open("Gravity_V202211.csv") as f:
+        for chunk in pd.read_csv(f, usecols=["year"], chunksize=500_000):
+            rows += len(chunk)
+            first.append(chunk.year.min())
+            last.append(chunk.year.max())
+    return pd.DataFrame(
+        {
+            "rows": [rows, len(raw), len(data)],
+            "columns": [len(source_columns(raw_dir)), raw.shape[1], data.shape[1]],
+            "first_year": [min(first), raw.year.min(), data.year.min()],
+            "last_year": [max(last), raw.year.max(), data.year.max()],
+        },
+        index=["CEPII source file", "Loaded raw data", "Modelling sample"],
+    )
+
+
+def panel_dimensions(raw: pd.DataFrame, data: pd.DataFrame) -> pd.DataFrame:
+    """Count years, economies and directed pairs in loaded rows and the sample.
+
+    Args:
+        raw: Raw CEPII records returned by load_data.
+        data: Prepared observations returned by clean.
+
+    Returns:
+        One column per frame with its number of years, ISO3 economies,
+        country IDs where recorded, directed pairs and mean rows per year.
+    """
+
+    def count(frame: pd.DataFrame) -> dict[str, float]:
+        """Count the panel dimensions of one frame.
+
+        Args:
+            frame: Country-pair-year rows with ISO3 codes and a year.
+
+        Returns:
+            Panel dimensions keyed by their display name.
+        """
+        ids = ["country_id_o", "country_id_d"]
+        return {
+            "Years": frame.year.nunique(),
+            "Economies (ISO3 codes)": pd.concat([frame.iso3_o, frame.iso3_d]).nunique(),
+            "Country IDs (territorial versions apart)": (
+                pd.concat([frame[name] for name in ids]).nunique()
+                if set(ids) <= set(frame)
+                else np.nan
+            ),
+            "Directed pairs": len(frame[["iso3_o", "iso3_d"]].drop_duplicates()),
+            "Rows per year": len(frame) / frame.year.nunique(),
+        }
+
+    return pd.DataFrame(
+        {"Loaded raw data": count(raw), "Modelling sample": count(data)}
+    )
+
+
 def missing_screen(
     raw_dir: Path = RAW,
     years: tuple[int, int] = (1995, 2020),
