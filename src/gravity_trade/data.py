@@ -4,7 +4,9 @@ from hashlib import file_digest
 from pathlib import Path
 from urllib.request import urlretrieve
 from zipfile import ZipFile
+
 import pandas as pd
+
 from gravity_trade.paths import RAW
 
 RELEASE = "Gravity_csv_V202211.zip"
