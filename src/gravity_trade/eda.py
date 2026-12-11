@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 
 from gravity_trade.data import BUSINESS_COLUMNS, GEOGRAPHY, MIRROR_COLUMNS, SIDES
+from gravity_trade.preprocessing import lagged_links
 
 BINARY = (
     *GEOGRAPHY,
@@ -212,3 +213,48 @@ def feature_outliers(data: pd.DataFrame) -> pd.DataFrame:
     features = CORRELATION_FEATURES[:5]
     summary = data[features].describe(percentiles=[0.01, 0.25, 0.5, 0.75, 0.99]).T
     return summary[["count", "min", "1%", "25%", "50%", "75%", "99%", "max"]]
+
+
+def gdp_coverage_loss(raw: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Describe positive flows removed because a partner lacks lagged GDP.
+
+    A partner lacks lagged GDP when its previous-year value is missing or not
+    positive. Trade shares use BACI values of all positive target-year flows.
+
+    Args:
+        raw: Raw CEPII country-pair-year records, including 1995.
+
+    Returns:
+        Rows, percent of rows and percent of trade value by missing side, and
+        removed rows per economy lacking GDP with the years affected.
+    """
+    links, _ = lagged_links(raw)
+    exporter = links.log_gdp_o_lag.isna()
+    importer = links.log_gdp_d_lag.isna()
+    groups = {
+        "Exporter GDP missing only": exporter & ~importer,
+        "Importer GDP missing only": importer & ~exporter,
+        "Both partners missing": exporter & importer,
+        "All removed": exporter | importer,
+        "Retained": ~(exporter | importer),
+    }
+    trade = links.tradeflow_baci
+    summary = pd.DataFrame(
+        {
+            "rows": {name: int(mask.sum()) for name, mask in groups.items()},
+            "row_share": {name: 100 * mask.mean() for name, mask in groups.items()},
+            "trade_share": {
+                name: 100 * trade[mask].sum() / trade.sum()
+                for name, mask in groups.items()
+            },
+        }
+    )
+    economy = pd.concat([links.iso3_o[exporter], links.iso3_d[importer]])
+    year = pd.concat([links.year[exporter], links.year[importer]])
+    by_economy = (
+        year.groupby(economy.to_numpy())
+        .agg(rows="size", years="nunique", first_year="min", last_year="max")
+        .rename_axis("economy")
+        .sort_values(["rows", "years"], ascending=False)
+    )
+    return summary, by_economy

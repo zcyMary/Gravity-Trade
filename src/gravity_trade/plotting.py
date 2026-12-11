@@ -234,6 +234,40 @@ def cleaning_waterfall(audit: pd.Series, out: Path) -> None:
     plt.close(fig)
 
 
+def gdp_gap_plot(by_economy: pd.DataFrame, out: Path, top: int = 15) -> None:
+    """Plot the economies whose missing lagged GDP removes the most flows.
+
+    Args:
+        by_economy: Removed rows per economy with the years affected.
+        out: Destination directory for generated tables or figures.
+        top: Number of economies shown.
+
+    Returns:
+        None.
+    """
+    shown = by_economy.head(top).iloc[::-1]
+    fig, ax = plt.subplots(figsize=(8, 5.6), layout="constrained")
+    bars = ax.barh(shown.index, shown.rows, color=COLORS[1])
+    ax.bar_label(
+        bars,
+        labels=[
+            f"{rows:,} · {first}–{last} ({years} years)"
+            for rows, first, last, years in zip(
+                shown.rows, shown.first_year, shown.last_year, shown.years, strict=True
+            )
+        ],
+        padding=3,
+        fontsize=8,
+    )
+    ax.margins(x=0.38)
+    ax.set(
+        xlabel="Positive flows removed · first–last affected year (years affected)",
+        title=f"Top {len(shown)} of {len(by_economy)} economies lacking lagged GDP",
+    )
+    fig.savefig(out / "gdp_gaps.png", dpi=180)
+    plt.close(fig)
+
+
 def trade_scatter(pairs: pd.DataFrame, mirrors: pd.DataFrame, out: Path) -> None:
     """Plot reciprocal observations and four same-direction mirror reports.
 

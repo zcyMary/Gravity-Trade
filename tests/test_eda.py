@@ -46,3 +46,36 @@ def test_rta_blank_with_agreement_is_distinct() -> None:
     assert rta.at["No agreement", "size"] == 1
     assert rta.at["Agreement type unrecorded", "contrast"] == 2
     assert rta.at["Free trade agreement", "contrast"] == 4
+
+
+def test_gdp_coverage_loss_counts_missing_exporter() -> None:
+    """Attribute a flow removed for missing exporter GDP to that economy."""
+    from gravity_trade.data import COLUMNS
+    from gravity_trade.eda import gdp_coverage_loss
+
+    rows = []
+    for year in (1995, 1996):
+        for origin, dest in (("AAA", "BBB"), ("BBB", "AAA"), ("CCC", "AAA")):
+            row = dict.fromkeys(COLUMNS, 1.0)
+            row.update(
+                year=year,
+                iso3_o=origin,
+                iso3_d=dest,
+                country_id_o=origin,
+                country_id_d=dest,
+                tradeflow_baci=2.0 if origin == "CCC" else 1.0,
+                gdp_o=float("nan") if origin == "CCC" else 5.0,
+                gdp_d=5.0,
+            )
+            rows.append(row)
+    summary, by_economy = gdp_coverage_loss(pd.DataFrame(rows))
+    assert summary.rows.to_dict() == {
+        "Exporter GDP missing only": 1,
+        "Importer GDP missing only": 0,
+        "Both partners missing": 0,
+        "All removed": 1,
+        "Retained": 2,
+    }
+    assert summary.at["All removed", "trade_share"] == pytest.approx(50.0)
+    assert by_economy.index.tolist() == ["CCC"]
+    assert by_economy.loc["CCC", ["rows", "first_year"]].tolist() == [1, 1996]

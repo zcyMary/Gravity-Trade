@@ -15,16 +15,19 @@ FEATURES = CORE + LINKS + POLICIES + CONTEXT
 CATEGORICAL = ["iso3_o", "iso3_d", "legal_new_o", "legal_new_d", "rta_type"]
 
 
-def clean(raw: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
-    """Clean the raw CEPII frame and return modelling rows plus row counts.
+def lagged_links(raw: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
+    """Return positive target-year flows with lagged size measures attached.
 
-    The input includes 1995 for exact calendar lags. The returned audit counts rows after each filter. Country codes are kept for the pair key.
+    Lags are joined by country ID and the exact previous calendar year. Rows
+    without positive lagged GDP are kept here so that they can be inspected;
+    clean removes them.
 
     Args:
-        raw: Raw CEPII country-pair-year records.
+        raw: Raw CEPII country-pair-year records, including 1995.
 
     Returns:
-        Prepared model rows and sequential sample counts.
+        Positive flows with log lagged GDP and population, and row counts after
+        each filter.
     """
     counts = {"years_1995_2020": len(raw)}
     data = raw.loc[
@@ -67,6 +70,21 @@ def clean(raw: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
         for name in ("gdp", "pop"):
             values = data[f"{name}_{side}_lag"]
             data[f"log_{name}_{side}_lag"] = np.log(values.where(values.gt(0)))
+    return data, counts
+
+
+def clean(raw: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
+    """Clean the raw CEPII frame and return modelling rows plus row counts.
+
+    The input includes 1995 for exact calendar lags. The returned audit counts rows after each filter. Country codes are kept for the pair key.
+
+    Args:
+        raw: Raw CEPII country-pair-year records.
+
+    Returns:
+        Prepared model rows and sequential sample counts.
+    """
+    data, counts = lagged_links(raw)
     data = data.dropna(subset=CORE[:2]).copy()
     counts["positive_lagged_gdp"] = len(data)
     data["log_dist"] = np.log(data.dist.where(data.dist.gt(0)))
