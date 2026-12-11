@@ -409,16 +409,13 @@ def column_overview(raw: pd.DataFrame) -> pd.DataFrame:
         raw: Raw CEPII country-pair-year records.
 
     Returns:
-        One row per loaded column with its pandas dtype, kind, purpose, percent
-        missing and number of distinct values.
+        One row per loaded column with its pandas dtype, kind, percent missing
+        and number of distinct values.
     """
     return pd.DataFrame(
         {
             "dtype": raw.dtypes.astype(str),
             "kind": [_kind(raw[name]) for name in raw],
-            "loaded_for": [
-                "EDA only" if name in EDA_COLUMNS else "modelling" for name in raw
-            ],
             "missing_pct": raw.isna().mean().mul(100),
             "distinct": raw.nunique(),
         }
