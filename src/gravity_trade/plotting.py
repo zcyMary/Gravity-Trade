@@ -162,8 +162,7 @@ def missingness_heatmap(coverage: pd.DataFrame, out: Path) -> None:
     """Show raw missingness by year, with start-up reporting gaps visible.
 
     Args:
-        coverage: Matrix of missing percentages with variables in rows and years in
-            columns.
+        coverage: Matrix of missing percentages with variables in rows and years in columns.
         out: Destination directory for generated tables or figures.
 
     Returns:
@@ -236,11 +235,11 @@ def cleaning_waterfall(audit: pd.Series, out: Path) -> None:
 
 
 def trade_scatter(pairs: pd.DataFrame, mirrors: pd.DataFrame, out: Path) -> None:
-    """Plot reciprocal observations and two same-direction mirror reports.
+    """Plot reciprocal observations and four same-direction mirror reports.
 
     Args:
         pairs: Pair-years with both positive trade directions observed.
-        mirrors: Positive BACI and importer/exporter Comtrade amounts in logs.
+        mirrors: Positive BACI and exporter/importer Comtrade and IMF amounts in logs.
         out: Destination directory for generated tables or figures.
 
     Returns:
@@ -307,15 +306,18 @@ def trade_scatter(pairs: pd.DataFrame, mirrors: pd.DataFrame, out: Path) -> None
     )
     fig.savefig(out / "reciprocal_trade.png", dpi=180)
     plt.close(fig)
-    fig, axes = plt.subplots(1, 2, figsize=(10, 4.3), layout="constrained")
-    for ax, side, name in zip(axes, ("o", "d"), ("Exporter", "Importer"), strict=True):
-        panel(
-            ax,
-            mirrors[f"tradeflow_comtrade_{side}"],
-            mirrors.tradeflow_baci,
-            f"{name}-reported Comtrade, log",
-            "BACI exports, log",
-        )
+    fig, axes = plt.subplots(2, 2, figsize=(10, 8.4), layout="constrained")
+    for row, (source, label) in enumerate((("comtrade", "Comtrade"), ("imf", "IMF"))):
+        for ax, side, name in zip(
+            axes[row], ("o", "d"), ("Exporter", "Importer"), strict=True
+        ):
+            panel(
+                ax,
+                mirrors[f"tradeflow_{source}_{side}"],
+                mirrors.tradeflow_baci,
+                f"{name}-reported {label}, log",
+                "BACI exports, log",
+            )
     fig.suptitle("Contemporary declarations closely track the prediction target")
     fig.savefig(out / "mirror_trade.png", dpi=180)
     plt.close(fig)
