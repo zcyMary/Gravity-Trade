@@ -74,8 +74,7 @@ def coverage_by_year(raw: pd.DataFrame) -> pd.DataFrame:
 def reciprocal_trade(data: pd.DataFrame) -> pd.DataFrame:
     """Return one pair-year with both trade directions observed per row.
 
-    A is the alphabetically first ISO code. Duplicate direction-year rows, if
-    present, are averaged on the log scale before requiring both directions.
+    A is the alphabetically first ISO code. Duplicate direction-year rows, if present, are averaged on the log scale before requiring both directions.
 
     Args:
         data: Input observations in the format described above.
@@ -100,7 +99,7 @@ def mirror_trade(raw: pd.DataFrame) -> pd.DataFrame:
         raw: Raw CEPII country-pair-year records.
 
     Returns:
-        Observed BACI and Comtrade values transformed to logs.
+        Observed BACI, Comtrade and IMF values transformed to logs.
     """
     trades = active_links(raw)[["tradeflow_baci", *MIRROR_COLUMNS]]
     return np.log(trades.where(trades.gt(0))).dropna(subset=["tradeflow_baci"])
