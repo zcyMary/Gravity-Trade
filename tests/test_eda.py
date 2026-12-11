@@ -144,3 +144,25 @@ def test_source_columns_reads_header_only(tmp_path: Path) -> None:
     with ZipFile(tmp_path / RELEASE, "w") as zipped:
         zipped.writestr("Gravity_V202211.csv", "year,iso3_o,iso3_d\n")
     assert source_columns(tmp_path) == ["year", "iso3_o", "iso3_d"]
+
+
+def test_duplicate_counts_separates_territorial_versions() -> None:
+    """Count a shared ISO3 code once per territorial version in raw data."""
+    from gravity_trade.eda import duplicate_counts
+
+    raw = pd.DataFrame(
+        {
+            "iso3_o": ["DEU", "DEU", "FRA"],
+            "iso3_d": ["FRA", "FRA", "DEU"],
+            "country_id_o": ["DEU.1", "DEU.2", "FRA"],
+            "country_id_d": ["FRA", "FRA", "DEU.2"],
+            "year": [1995, 1995, 1995],
+        }
+    )
+    counts = duplicate_counts(raw, raw.iloc[[1, 2]])
+    assert counts.to_dict() == {
+        "Identical raw rows": 0,
+        "Repeated raw country-ID pair-years": 0,
+        "Repeated raw ISO3 pair-years": 1,
+        "Repeated prepared ISO3 pair-years": 0,
+    }
