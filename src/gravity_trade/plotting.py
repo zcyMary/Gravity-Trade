@@ -1,10 +1,11 @@
 """Publication and diagnostic plots for the gravity experiments."""
 
+from pathlib import Path
+
 import matplotlib
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from pathlib import Path
 from matplotlib.axes import Axes
 
 from gravity_trade.preprocessing import CORE
