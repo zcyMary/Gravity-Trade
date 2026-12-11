@@ -9,6 +9,7 @@ from pandas.api.types import is_numeric_dtype
 
 from gravity_trade.data import (
     BUSINESS_COLUMNS,
+    DISTANCE_COLUMNS,
     EDA_COLUMNS,
     GEOGRAPHY,
     MIRROR_COLUMNS,
@@ -328,6 +329,36 @@ def column_overview(raw: pd.DataFrame) -> pd.DataFrame:
             "distinct": raw.nunique(),
         }
     )
+
+
+def distance_measures(raw: pd.DataFrame, data: pd.DataFrame) -> pd.DataFrame:
+    """Compare alternative CEPII distances with dist on the modelling sample.
+
+    Raw distances are matched to prepared rows by exporter, importer and year
+    among existing economies, where each key occurs once.
+
+    Args:
+        raw: Raw CEPII records loaded with the EDA columns.
+        data: Prepared observations returned by clean.
+
+    Returns:
+        For each alternative, the correlation of its log with log dist and the
+        percentage of prepared rows where it is missing, sorted by correlation.
+    """
+    keys = ["iso3_o", "iso3_d", "year"]
+    existing = raw.loc[
+        raw.country_exists_o.eq(1) & raw.country_exists_d.eq(1),
+        [*keys, "dist", *DISTANCE_COLUMNS],
+    ]
+    rows = data[keys].merge(existing, on=keys, how="left", validate="one_to_one")
+    distances = rows[["dist", *DISTANCE_COLUMNS]]
+    logs = np.log(distances.where(distances.gt(0)))
+    return pd.DataFrame(
+        {
+            "correlation": logs[DISTANCE_COLUMNS].corrwith(logs.dist),
+            "missing_pct": 100 * rows[DISTANCE_COLUMNS].isna().mean(),
+        }
+    ).sort_values("correlation", ascending=False)
 
 
 def duplicate_counts(raw: pd.DataFrame, data: pd.DataFrame) -> pd.Series:

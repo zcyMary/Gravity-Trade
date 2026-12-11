@@ -166,3 +166,26 @@ def test_duplicate_counts_separates_territorial_versions() -> None:
         "Repeated raw ISO3 pair-years": 1,
         "Repeated prepared ISO3 pair-years": 0,
     }
+
+
+def test_distance_measures_match_existing_versions() -> None:
+    """Match distances from the existing version and report missing shares."""
+    from gravity_trade.data import DISTANCE_COLUMNS
+    from gravity_trade.eda import distance_measures
+
+    dist = [100.0, 200.0, 400.0, 999.0]
+    raw = pd.DataFrame(
+        {
+            "iso3_o": ["AAA", "AAA", "BBB", "BBB"],
+            "iso3_d": ["BBB", "CCC", "CCC", "CCC"],
+            "year": 2000,
+            "country_exists_o": [1, 1, 1, 0],
+            "country_exists_d": 1,
+            "dist": dist,
+        }
+    ).assign(**{name: [2 * value for value in dist] for name in DISTANCE_COLUMNS})
+    raw.loc[0, "distcap"] = None
+    table = distance_measures(raw, raw.iloc[:3])
+    assert table.correlation.round(12).eq(1).all()
+    assert table.missing_pct.round(2).to_dict()["distcap"] == 33.33
+    assert table.missing_pct.drop("distcap").eq(0).all()
