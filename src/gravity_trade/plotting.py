@@ -163,7 +163,8 @@ def missingness_heatmap(coverage: pd.DataFrame, out: Path) -> None:
     """Show raw missingness by year, with start-up reporting gaps visible.
 
     Args:
-        coverage: Matrix of missing percentages with variables in rows and years in columns.
+        coverage: Matrix of missing percentages with variables in rows and years in
+            columns.
         out: Destination directory for generated tables or figures.
 
     Returns:
