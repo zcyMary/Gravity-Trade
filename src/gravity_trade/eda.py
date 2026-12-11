@@ -1,10 +1,23 @@
 """Exploratory tables from raw and prepared CEPII observations."""
 
+from pathlib import Path
+from zipfile import ZipFile
+
 import numpy as np
 import pandas as pd
+from pandas.api.types import is_numeric_dtype
 
-from gravity_trade.data import BUSINESS_COLUMNS, GEOGRAPHY, MIRROR_COLUMNS, SIDES
-from gravity_trade.preprocessing import lagged_links
+from gravity_trade.data import (
+    BUSINESS_COLUMNS,
+    EDA_COLUMNS,
+    GEOGRAPHY,
+    MIRROR_COLUMNS,
+    RELEASE,
+    SIDES,
+)
+from gravity_trade.feature_metadata import FEATURE_METADATA
+from gravity_trade.paths import RAW
+from gravity_trade.preprocessing import FEATURES, lagged_links
 
 BINARY = (
     *GEOGRAPHY,
@@ -30,6 +43,12 @@ CORRELATION_FEATURES = [
     "log_dist",
     "remoteness_o",
     "remoteness_d",
+]
+TARGET_FEATURES = [
+    *CORRELATION_FEATURES,
+    "time_gap",
+    "comrelig",
+    "diplo_disagreement",
 ]
 
 
@@ -258,3 +277,111 @@ def gdp_coverage_loss(raw: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
         .sort_values(["rows", "years"], ascending=False)
     )
     return summary, by_economy
+
+
+def source_columns(raw_dir: Path = RAW) -> list[str]:
+    """Return every column name in the pinned CEPII file without reading rows.
+
+    Args:
+        raw_dir: Directory that holds the pinned CEPII archive.
+
+    Returns:
+        Source column names in file order.
+    """
+    with ZipFile(raw_dir / RELEASE) as zipped, zipped.open("Gravity_V202211.csv") as f:
+        return list(pd.read_csv(f, nrows=0).columns)
+
+
+def _kind(values: pd.Series) -> str:
+    """Classify a column as text, binary or numeric.
+
+    Args:
+        values: Observed values of one column.
+
+    Returns:
+        "text" for non-numeric data, "binary" for 0/1 numbers, else "numeric".
+    """
+    if not is_numeric_dtype(values):
+        return "text"
+    return "binary" if set(values.dropna().unique()) <= {0, 1} else "numeric"
+
+
+def column_overview(raw: pd.DataFrame) -> pd.DataFrame:
+    """Describe the data type and completeness of each loaded source column.
+
+    Args:
+        raw: Raw CEPII country-pair-year records.
+
+    Returns:
+        One row per loaded column with its pandas dtype, kind, purpose, percent
+        missing and number of distinct values.
+    """
+    return pd.DataFrame(
+        {
+            "dtype": raw.dtypes.astype(str),
+            "kind": [_kind(raw[name]) for name in raw],
+            "loaded_for": [
+                "EDA only" if name in EDA_COLUMNS else "modelling" for name in raw
+            ],
+            "missing_pct": raw.isna().mean().mul(100),
+            "distinct": raw.nunique(),
+        }
+    )
+
+
+def feature_overview(data: pd.DataFrame) -> pd.DataFrame:
+    """Summarise each candidate predictor present in the prepared data.
+
+    Args:
+        data: Prepared observations returned by clean.
+
+    Returns:
+        One row per predictor with its definition, kind, percent missing,
+        distinct values and, for non-text predictors, descriptive statistics.
+    """
+    names = [name for name in FEATURES if name in data]
+    stats = data[names].describe().T.reindex(names)
+    return pd.DataFrame(
+        {
+            "definition": [FEATURE_METADATA[name][0] for name in names],
+            "kind": [
+                "categorical" if _kind(data[name]) == "text" else _kind(data[name])
+                for name in names
+            ],
+            "missing_pct": data[names].isna().mean().mul(100),
+            "distinct": data[names].nunique(),
+            "mean": stats["mean"],
+            "std": stats["std"],
+            "min": stats["min"],
+            "median": stats["50%"],
+            "max": stats["max"],
+        },
+        index=names,
+    )
+
+
+def target_correlation(
+    data: pd.DataFrame, features: list[str] = TARGET_FEATURES
+) -> pd.DataFrame:
+    """Correlate numeric predictors with log exports.
+
+    Each correlation uses the rows where both the predictor and the target are
+    observed. Rows are sorted by the absolute rank correlation.
+
+    Args:
+        data: Observations with log_trade and the listed predictors.
+        features: Numeric predictors to correlate with the target.
+
+    Returns:
+        Pearson and Spearman correlations and the number of rows used.
+    """
+    rows = {}
+    for name in features:
+        pair = data[[name, "log_trade"]].dropna()
+        rows[name] = {
+            "pearson": pair[name].corr(pair.log_trade),
+            "spearman": pair[name].corr(pair.log_trade, method="spearman"),
+            "rows": len(pair),
+        }
+    table = pd.DataFrame.from_dict(rows, orient="index")
+    return table.loc[table.spearman.abs().sort_values(ascending=False).index]

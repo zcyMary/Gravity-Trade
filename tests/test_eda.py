@@ -1,5 +1,7 @@
 """Test pair-year matching and descriptive group contrasts."""
 
+from pathlib import Path
+
 import pandas as pd
 import pytest
 
@@ -79,3 +81,66 @@ def test_gdp_coverage_loss_counts_missing_exporter() -> None:
     assert summary.at["All removed", "trade_share"] == pytest.approx(50.0)
     assert by_economy.index.tolist() == ["CCC"]
     assert by_economy.loc["CCC", ["rows", "first_year"]].tolist() == [1, 1996]
+
+
+def test_target_correlation_sorts_by_rank_strength() -> None:
+    """Rank a monotone predictor first and ignore rows with missing values."""
+    from gravity_trade.eda import target_correlation
+
+    frame = pd.DataFrame(
+        {
+            "log_trade": [1.0, 2.0, 3.0, 4.0, 5.0],
+            "weak": [2.0, 1.0, 4.0, 3.0, float("nan")],
+            "cubic": [-1.0, -8.0, -27.0, -64.0, -125.0],
+        }
+    )
+    table = target_correlation(frame, ["weak", "cubic"])
+    assert table.index.tolist() == ["cubic", "weak"]
+    assert table.at["cubic", "spearman"] == pytest.approx(-1.0)
+    assert table.at["cubic", "pearson"] > -1.0
+    assert table.at["weak", "rows"] == 4
+
+
+@pytest.mark.parametrize(
+    ("values", "kind"),
+    [
+        ([0.0, 1.0, 1.0], "binary"),
+        ([0.5, 1.0, 2.0], "numeric"),
+        (["a", "b", "a"], "text"),
+    ],
+)
+def test_column_overview_kinds(values: list[object], kind: str) -> None:
+    """Classify text, 0/1 and other numeric columns and flag EDA-only columns."""
+    from gravity_trade.eda import column_overview
+
+    frame = pd.DataFrame({"year": [1, 2, 3], "tradeflow_imf_o": values})
+    table = column_overview(frame)
+    assert table.at["tradeflow_imf_o", "kind"] == kind
+    assert table.at["tradeflow_imf_o", "loaded_for"] == "EDA only"
+    assert table.at["year", "loaded_for"] == "modelling"
+
+
+def test_feature_overview_lists_present_features() -> None:
+    """Describe numeric predictors and mark string predictors as categorical."""
+    from gravity_trade.eda import feature_overview
+
+    frame = pd.DataFrame(
+        {"log_dist": [1.0, 3.0], "contig": [0.0, 1.0], "rta_type": ["none", "4.0"]}
+    )
+    table = feature_overview(frame)
+    assert set(table.index) == {"log_dist", "contig", "rta_type"}
+    assert table.at["rta_type", "kind"] == "categorical"
+    assert table.at["contig", "kind"] == "binary"
+    assert table.at["log_dist", "median"] == pytest.approx(2.0)
+
+
+def test_source_columns_reads_header_only(tmp_path: Path) -> None:
+    """Return the archive header without needing any data rows."""
+    from zipfile import ZipFile
+
+    from gravity_trade.data import RELEASE
+    from gravity_trade.eda import source_columns
+
+    with ZipFile(tmp_path / RELEASE, "w") as zipped:
+        zipped.writestr("Gravity_V202211.csv", "year,iso3_o,iso3_d\n")
+    assert source_columns(tmp_path) == ["year", "iso3_o", "iso3_d"]

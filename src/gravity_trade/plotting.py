@@ -425,6 +425,43 @@ def feature_correlation(matrix: pd.DataFrame, out: Path) -> None:
     plt.close(fig)
 
 
+def plot_target_correlation(table: pd.DataFrame, out: Path) -> None:
+    """Plot Pearson and Spearman correlations of predictors with log exports.
+
+    Args:
+        table: Correlations returned by target_correlation.
+        out: Destination directory for generated tables or figures.
+
+    Returns:
+        None.
+    """
+    shown = table.iloc[::-1]
+    positions = np.arange(len(shown))
+    fig, ax = plt.subplots(figsize=(8.5, 5.6), layout="constrained")
+    for offset, column, color in (
+        (0.2, "pearson", COLORS[0]),
+        (-0.2, "spearman", COLORS[1]),
+    ):
+        bars = ax.barh(
+            positions + offset,
+            shown[column],
+            height=0.38,
+            color=color,
+            label=column.capitalize(),
+        )
+        ax.bar_label(bars, fmt="%.2f", padding=3, fontsize=8)
+    ax.set_yticks(positions, [label(name) for name in shown.index])
+    ax.axvline(0, color="#667780", linewidth=0.8)
+    ax.margins(x=0.15)
+    ax.legend(loc="lower right")
+    ax.set(
+        xlabel="Correlation with log exports (training pairs)",
+        title="Correlation of numeric predictors with log exports",
+    )
+    fig.savefig(out / "target_correlation.png", dpi=180)
+    plt.close(fig)
+
+
 def plot_conditioned_distance(summary: pd.DataFrame, out: Path) -> None:
     """Draw the pooled and GDP-conditional distance relationships.
 
