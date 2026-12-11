@@ -27,17 +27,6 @@ BINARY = (
     "fta_wto",
     *(f"{indicator}_{side}" for side in SIDES for indicator in ("gatt", "wto", "eu")),
 )
-RTA_LABELS = {
-    "none": "No agreement",
-    "unrecorded": "Agreement type unrecorded",
-    "unknown": "Agreement status unrecorded",
-    "1": "Customs union",
-    "2": "Customs union + economic integration",
-    "3": "Economic integration",
-    "4": "Free trade agreement",
-    "5": "Free trade + economic integration",
-    "7": "Partial scope + economic integration",
-}
 CORRELATION_FEATURES = [
     "log_gdp_o_lag",
     "log_pop_o_lag",
@@ -129,14 +118,14 @@ def mirror_trade(raw: pd.DataFrame) -> pd.DataFrame:
     return np.log(trades.where(trades.gt(0))).dropna(subset=["tradeflow_baci"])
 
 
-def category_effects(data: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+def category_effects(data: pd.DataFrame) -> pd.DataFrame:
     """Summarize observed log-trade contrasts and their sample sizes by group.
 
     Args:
         data: Input observations in the format described above.
 
     Returns:
-        Sorted binary contrasts and agreement-type summaries.
+        Binary contrasts sorted from lowest to highest.
     """
     binary = []
     for name in (feature for feature in BINARY if feature in data):
@@ -152,16 +141,7 @@ def category_effects(data: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
                     "n_no": groups.at[0, "size"],
                 }
             )
-    codes = data.rta_type.astype(str).str.removesuffix(".0")
-    blank = codes.eq("none")
-    codes = codes.mask(blank & data.fta_wto.eq(1), "unrecorded")
-    codes = codes.mask(blank & data.fta_wto.isna(), "unknown")
-    rta = data.groupby(codes).log_trade.agg(["size", "mean"])
-    baseline = rta.at["none", "mean"]
-    rta["contrast"] = rta["mean"] - baseline
-    codes = rta.index.astype(str).str.removesuffix(".0")
-    rta.index = codes.map(lambda code: RTA_LABELS.get(code, code))
-    return pd.DataFrame(binary).sort_values("contrast"), rta.sort_values("contrast")
+    return pd.DataFrame(binary).sort_values("contrast")
 
 
 def conditioned_distance(train: pd.DataFrame) -> pd.DataFrame:
