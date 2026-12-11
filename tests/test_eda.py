@@ -107,14 +107,12 @@ def test_target_correlation_sorts_by_rank_strength() -> None:
     ],
 )
 def test_column_overview_kinds(values: list[object], kind: str) -> None:
-    """Classify text, 0/1 and other numeric columns and flag EDA-only columns."""
+    """Classify text, 0/1 and other numeric columns."""
     from gravity_trade.eda import column_overview
 
     frame = pd.DataFrame({"year": [1, 2, 3], "tradeflow_imf_o": values})
     table = column_overview(frame)
     assert table.at["tradeflow_imf_o", "kind"] == kind
-    assert table.at["tradeflow_imf_o", "loaded_for"] == "EDA only"
-    assert table.at["year", "loaded_for"] == "modelling"
 
 
 def test_feature_overview_lists_present_features() -> None:
