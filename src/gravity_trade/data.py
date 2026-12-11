@@ -31,7 +31,12 @@ POLICY = [
     "rta_type",
     *[f"{item}_{side}" for side in SIDES for item in ("gatt", "wto", "eu")],
 ]
-MIRROR_COLUMNS = ["tradeflow_comtrade_o", "tradeflow_comtrade_d"]
+MIRROR_COLUMNS = [
+    "tradeflow_comtrade_o",
+    "tradeflow_comtrade_d",
+    "tradeflow_imf_o",
+    "tradeflow_imf_d",
+]
 BUSINESS_COLUMNS = [
     f"entry_{field}_{side}" for field in ("cost", "proc", "time") for side in SIDES
 ]
@@ -66,10 +71,10 @@ def load_data(
 ) -> pd.DataFrame:
     """Return raw CEPII observations for the inclusive year interval.
 
-    years supplies the first and last calendar years. 
-    raw_dir contains the versioned ZIP. 
+    years supplies the first and last calendar years.
+    raw_dir contains the versioned ZIP.
     force_download refreshes it after validating the replacement.
-    The frame includes EDA_COLUMNS only when include_eda is true. 
+    The frame includes EDA_COLUMNS only when include_eda is true.
     These are diagnostic-only observations. A checksum mismatch raises ValueError.
 
     Args:

@@ -1,6 +1,7 @@
 """Test the cleaning contract on a two-country panel."""
 
 import math
+
 import pandas as pd
 import pytest
 

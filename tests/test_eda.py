@@ -1,0 +1,168 @@
+"""Test pair-year matching and descriptive group contrasts."""
+
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from gravity_trade.eda import reciprocal_trade
+
+
+def test_reciprocal_trade_matches_year_and_direction() -> None:
+    """Retain each matching pair-year once and drop isolated directions."""
+    frame = pd.DataFrame(
+        {
+            "iso3_o": ["AAA", "BBB", "AAA", "CCC", "AAA"],
+            "iso3_d": ["BBB", "AAA", "BBB", "AAA", "BBB"],
+            "pair_id": ["AAA|BBB", "AAA|BBB", "AAA|BBB", "AAA|CCC", "AAA|BBB"],
+            "year": [2020, 2020, 2019, 2020, 2020],
+            "log_trade": [2.0, 6.0, 1.0, 3.0, 4.0],
+        }
+    )
+    result = reciprocal_trade(frame)
+    assert result.index.tolist() == [("AAA|BBB", 2020)]
+    assert result.iloc[0].to_dict() == pytest.approx({"a_to_b": 3.0, "b_to_a": 6.0})
+
+
+def test_rta_blank_with_agreement_is_distinct() -> None:
+    """Use the WTO indicator to distinguish two meanings of a blank type."""
+    from gravity_trade.eda import category_effects
+
+    frame = pd.DataFrame(
+        {
+            "contig": [0, 0, 1],
+            "col45": [1, 0, 0],
+            "comrelig": [0, 0.5, 1],
+            "sibling_ever": [0, 1, 1],
+            "comleg_posttrans": [0, 1, 0],
+            "comlang_off": [0, 1, 1],
+            "fta_wto": [0, 1, 1],
+            "rta_type": ["none", "none", "4.0"],
+            "log_trade": [2.0, 4.0, 6.0],
+        }
+    )
+    binary, rta = category_effects(frame)
+    assert binary.contrast.is_monotonic_increasing
+    assert "comrelig" not in set(binary.feature)
+    assert {"col45", "sibling_ever", "comleg_posttrans"} <= set(binary.feature)
+    assert rta.at["No agreement", "size"] == 1
+    assert rta.at["Agreement type unrecorded", "contrast"] == 2
+    assert rta.at["Free trade agreement", "contrast"] == 4
+
+
+def test_gdp_coverage_loss_counts_missing_exporter() -> None:
+    """Attribute a flow removed for missing exporter GDP to that economy."""
+    from gravity_trade.data import COLUMNS
+    from gravity_trade.eda import gdp_coverage_loss
+
+    rows = []
+    for year in (1995, 1996):
+        for origin, dest in (("AAA", "BBB"), ("BBB", "AAA"), ("CCC", "AAA")):
+            row = dict.fromkeys(COLUMNS, 1.0)
+            row.update(
+                year=year,
+                iso3_o=origin,
+                iso3_d=dest,
+                country_id_o=origin,
+                country_id_d=dest,
+                tradeflow_baci=2.0 if origin == "CCC" else 1.0,
+                gdp_o=float("nan") if origin == "CCC" else 5.0,
+                gdp_d=5.0,
+            )
+            rows.append(row)
+    summary, by_economy = gdp_coverage_loss(pd.DataFrame(rows))
+    assert summary.rows.to_dict() == {
+        "Exporter GDP missing only": 1,
+        "Importer GDP missing only": 0,
+        "Both partners missing": 0,
+        "All removed": 1,
+        "Retained": 2,
+    }
+    assert summary.at["All removed", "trade_share"] == pytest.approx(50.0)
+    assert by_economy.index.tolist() == ["CCC"]
+    assert by_economy.loc["CCC", ["rows", "first_year"]].tolist() == [1, 1996]
+
+
+def test_target_correlation_sorts_by_rank_strength() -> None:
+    """Rank a monotone predictor first and ignore rows with missing values."""
+    from gravity_trade.eda import target_correlation
+
+    frame = pd.DataFrame(
+        {
+            "log_trade": [1.0, 2.0, 3.0, 4.0, 5.0],
+            "weak": [2.0, 1.0, 4.0, 3.0, float("nan")],
+            "cubic": [-1.0, -8.0, -27.0, -64.0, -125.0],
+        }
+    )
+    table = target_correlation(frame, ["weak", "cubic"])
+    assert table.index.tolist() == ["cubic", "weak"]
+    assert table.at["cubic", "spearman"] == pytest.approx(-1.0)
+    assert table.at["cubic", "pearson"] > -1.0
+    assert table.at["weak", "rows"] == 4
+
+
+@pytest.mark.parametrize(
+    ("values", "kind"),
+    [
+        ([0.0, 1.0, 1.0], "binary"),
+        ([0.5, 1.0, 2.0], "numeric"),
+        (["a", "b", "a"], "text"),
+    ],
+)
+def test_column_overview_kinds(values: list[object], kind: str) -> None:
+    """Classify text, 0/1 and other numeric columns and flag EDA-only columns."""
+    from gravity_trade.eda import column_overview
+
+    frame = pd.DataFrame({"year": [1, 2, 3], "tradeflow_imf_o": values})
+    table = column_overview(frame)
+    assert table.at["tradeflow_imf_o", "kind"] == kind
+    assert table.at["tradeflow_imf_o", "loaded_for"] == "EDA only"
+    assert table.at["year", "loaded_for"] == "modelling"
+
+
+def test_feature_overview_lists_present_features() -> None:
+    """Describe numeric predictors and mark string predictors as categorical."""
+    from gravity_trade.eda import feature_overview
+
+    frame = pd.DataFrame(
+        {"log_dist": [1.0, 3.0], "contig": [0.0, 1.0], "rta_type": ["none", "4.0"]}
+    )
+    table = feature_overview(frame)
+    assert set(table.index) == {"log_dist", "contig", "rta_type"}
+    assert table.at["rta_type", "kind"] == "categorical"
+    assert table.at["contig", "kind"] == "binary"
+    assert table.at["log_dist", "median"] == pytest.approx(2.0)
+
+
+def test_source_columns_reads_header_only(tmp_path: Path) -> None:
+    """Return the archive header without needing any data rows."""
+    from zipfile import ZipFile
+
+    from gravity_trade.data import RELEASE
+    from gravity_trade.eda import source_columns
+
+    with ZipFile(tmp_path / RELEASE, "w") as zipped:
+        zipped.writestr("Gravity_V202211.csv", "year,iso3_o,iso3_d\n")
+    assert source_columns(tmp_path) == ["year", "iso3_o", "iso3_d"]
+
+
+def test_duplicate_counts_separates_territorial_versions() -> None:
+    """Count a shared ISO3 code once per territorial version in raw data."""
+    from gravity_trade.eda import duplicate_counts
+
+    raw = pd.DataFrame(
+        {
+            "iso3_o": ["DEU", "DEU", "FRA"],
+            "iso3_d": ["FRA", "FRA", "DEU"],
+            "country_id_o": ["DEU.1", "DEU.2", "FRA"],
+            "country_id_d": ["FRA", "FRA", "DEU.2"],
+            "year": [1995, 1995, 1995],
+        }
+    )
+    counts = duplicate_counts(raw, raw.iloc[[1, 2]])
+    assert counts.to_dict() == {
+        "Identical raw rows": 0,
+        "Repeated raw country-ID pair-years": 0,
+        "Repeated raw ISO3 pair-years": 1,
+        "Repeated prepared ISO3 pair-years": 0,
+    }
