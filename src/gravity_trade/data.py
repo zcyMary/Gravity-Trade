@@ -40,7 +40,14 @@ MIRROR_COLUMNS = [
 BUSINESS_COLUMNS = [
     f"entry_{field}_{side}" for field in ("cost", "proc", "time") for side in SIDES
 ]
-EDA_COLUMNS = [*MIRROR_COLUMNS, *BUSINESS_COLUMNS]
+DISTANCE_COLUMNS = [
+    "distcap",
+    "distw_harmonic",
+    "distw_arithmetic",
+    "distw_harmonic_jh",
+    "distw_arithmetic_jh",
+]
+EDA_COLUMNS = [*MIRROR_COLUMNS, *BUSINESS_COLUMNS, *DISTANCE_COLUMNS]
 COLUMNS = [
     "year",
     "tradeflow_baci",
