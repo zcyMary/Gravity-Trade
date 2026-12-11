@@ -64,10 +64,11 @@ def load_data(
 ) -> pd.DataFrame:
     """Return raw CEPII observations for the inclusive year interval.
 
-    years supplies the first and last calendar years. raw_dir contains the
-    versioned ZIP. force_download refreshes it after validating the replacement.
-    The frame includes EDA_COLUMNS only when include_eda is true. These are
-    diagnostic-only observations. A checksum mismatch raises ValueError.
+    years supplies the first and last calendar years. 
+    raw_dir contains the versioned ZIP. 
+    force_download refreshes it after validating the replacement.
+    The frame includes EDA_COLUMNS only when include_eda is true. 
+    These are diagnostic-only observations. A checksum mismatch raises ValueError.
 
     Args:
         years: Inclusive first and last extraction years.
