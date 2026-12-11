@@ -12,7 +12,7 @@ LINKS = [*GEOGRAPHY, "time_gap", "legal_new_o", "legal_new_d"]
 POLICIES = POLICY
 CONTEXT = ["year", "log_pop_o_lag", "log_pop_d_lag"]
 FEATURES = CORE + LINKS + POLICIES + CONTEXT
-CATEGORICAL = ["iso3_o", "iso3_d", "legal_new_o", "legal_new_d", "rta_type"]
+CATEGORICAL = ["iso3_o", "iso3_d", "legal_new_o", "legal_new_d"]
 
 
 def lagged_links(raw: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
@@ -95,12 +95,7 @@ def clean(raw: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
         origin.where(origin.lt(dest), dest) + "|" + dest.where(origin.lt(dest), origin)
     )
     for category in CATEGORICAL:
-        data[category] = (
-            data[category]
-            .astype("string")
-            .fillna("none" if category == "rta_type" else "unknown")
-            .astype(str)
-        )
+        data[category] = data[category].astype("string").fillna("unknown").astype(str)
     columns = [
         "pair_id",
         "tradeflow_baci",

@@ -24,8 +24,8 @@ def test_reciprocal_trade_matches_year_and_direction() -> None:
     assert result.iloc[0].to_dict() == pytest.approx({"a_to_b": 3.0, "b_to_a": 6.0})
 
 
-def test_rta_blank_with_agreement_is_distinct() -> None:
-    """Use the WTO indicator to distinguish two meanings of a blank type."""
+def test_category_effects_keep_binary_indicators() -> None:
+    """Sort contrasts for 0/1 indicators and skip non-binary columns."""
     from gravity_trade.eda import category_effects
 
     frame = pd.DataFrame(
@@ -37,17 +37,14 @@ def test_rta_blank_with_agreement_is_distinct() -> None:
             "comleg_posttrans": [0, 1, 0],
             "comlang_off": [0, 1, 1],
             "fta_wto": [0, 1, 1],
-            "rta_type": ["none", "none", "4.0"],
             "log_trade": [2.0, 4.0, 6.0],
         }
     )
-    binary, rta = category_effects(frame)
+    binary = category_effects(frame)
     assert binary.contrast.is_monotonic_increasing
     assert "comrelig" not in set(binary.feature)
     assert {"col45", "sibling_ever", "comleg_posttrans"} <= set(binary.feature)
-    assert rta.at["No agreement", "size"] == 1
-    assert rta.at["Agreement type unrecorded", "contrast"] == 2
-    assert rta.at["Free trade agreement", "contrast"] == 4
+    assert binary.set_index("feature").at["fta_wto", "contrast"] == 3
 
 
 def test_gdp_coverage_loss_counts_missing_exporter() -> None:
@@ -110,14 +107,12 @@ def test_target_correlation_sorts_by_rank_strength() -> None:
     ],
 )
 def test_column_overview_kinds(values: list[object], kind: str) -> None:
-    """Classify text, 0/1 and other numeric columns and flag EDA-only columns."""
+    """Classify text, 0/1 and other numeric columns."""
     from gravity_trade.eda import column_overview
 
     frame = pd.DataFrame({"year": [1, 2, 3], "tradeflow_imf_o": values})
     table = column_overview(frame)
     assert table.at["tradeflow_imf_o", "kind"] == kind
-    assert table.at["tradeflow_imf_o", "loaded_for"] == "EDA only"
-    assert table.at["year", "loaded_for"] == "modelling"
 
 
 def test_feature_overview_lists_present_features() -> None:
@@ -125,11 +120,11 @@ def test_feature_overview_lists_present_features() -> None:
     from gravity_trade.eda import feature_overview
 
     frame = pd.DataFrame(
-        {"log_dist": [1.0, 3.0], "contig": [0.0, 1.0], "rta_type": ["none", "4.0"]}
+        {"log_dist": [1.0, 3.0], "contig": [0.0, 1.0], "legal_new_o": ["1.0", "3.0"]}
     )
     table = feature_overview(frame)
-    assert set(table.index) == {"log_dist", "contig", "rta_type"}
-    assert table.at["rta_type", "kind"] == "categorical"
+    assert set(table.index) == {"log_dist", "contig", "legal_new_o"}
+    assert table.at["legal_new_o", "kind"] == "categorical"
     assert table.at["contig", "kind"] == "binary"
     assert table.at["log_dist", "median"] == pytest.approx(2.0)
 
@@ -189,3 +184,66 @@ def test_distance_measures_match_existing_versions() -> None:
     assert table.correlation.round(12).eq(1).all()
     assert table.missing_pct.round(2).to_dict()["distcap"] == 33.33
     assert table.missing_pct.drop("distcap").eq(0).all()
+
+
+@pytest.mark.parametrize(
+    ("threshold", "dropped"),
+    [(90.0, {"sparse"}), (40.0, {"sparse", "half"})],
+)
+def test_missing_screen_counts_empty_cells_only(
+    tmp_path: Path, threshold: float, dropped: set[str]
+) -> None:
+    """Count empty cells in screened years and treat zero as recorded."""
+    from zipfile import ZipFile
+
+    from gravity_trade.data import RELEASE
+    from gravity_trade.eda import missing_screen
+
+    lines = ["year,zeros,half,sparse", "1994,,,", "1995,0,1,", "1996,0,,"]
+    lines += [
+        f"{year},0,{year % 2 or ''},{'' if year < 2005 else 1}"
+        for year in range(1997, 2006)
+    ]
+    with ZipFile(tmp_path / RELEASE, "w") as zipped:
+        zipped.writestr("Gravity_V202211.csv", "\n".join(lines) + "\n")
+    table = missing_screen(tmp_path, years=(1995, 2005), threshold=threshold)
+    assert table.loc["zeros", "empty"] == 0
+    assert table.loc["sparse", "missing_pct"] == pytest.approx(100 * 10 / 11)
+    assert set(table.index[table.over_threshold]) == dropped
+
+
+def test_dataset_shapes_counts_every_source_row(tmp_path: Path) -> None:
+    """Count source rows across all years and report each frame's year span."""
+    from zipfile import ZipFile
+
+    from gravity_trade.data import RELEASE
+    from gravity_trade.eda import dataset_shapes
+
+    with ZipFile(tmp_path / RELEASE, "w") as zipped:
+        zipped.writestr("Gravity_V202211.csv", "year,iso3_o\n1990,A\n1995,A\n1996,B\n")
+    raw = pd.DataFrame({"year": [1995, 1996], "iso3_o": ["A", "B"]})
+    table = dataset_shapes(raw, raw.iloc[[1]], tmp_path)
+    assert table.loc["CEPII source file"].to_list() == [3, 2, 1990, 1996]
+    assert table.loc["Modelling sample"].to_list() == [1, 2, 1996, 1996]
+
+
+def test_panel_dimensions_treat_directions_as_distinct_pairs() -> None:
+    """Count A to B and B to A as two directed pairs of two economies."""
+    from gravity_trade.eda import panel_dimensions
+
+    rows = pd.DataFrame(
+        {
+            "year": [2000, 2000, 2001],
+            "iso3_o": ["AAA", "BBB", "AAA"],
+            "iso3_d": ["BBB", "AAA", "BBB"],
+            "country_id_o": ["AAA", "BBB", "AAA"],
+            "country_id_d": ["BBB", "AAA", "BBB"],
+        }
+    )
+    table = panel_dimensions(rows, rows.drop(columns=["country_id_o", "country_id_d"]))
+    assert table.at["Directed pairs", "Loaded raw data"] == 2
+    assert table.at["Economies (ISO3 codes)", "Modelling sample"] == 2
+    assert table.at["Rows per year", "Loaded raw data"] == 1.5
+    assert pd.isna(
+        table.at["Country IDs (territorial versions apart)", "Modelling sample"]
+    )

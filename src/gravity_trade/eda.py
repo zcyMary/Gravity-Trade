@@ -9,6 +9,7 @@ from pandas.api.types import is_numeric_dtype
 
 from gravity_trade.data import (
     BUSINESS_COLUMNS,
+    COLUMNS,
     DISTANCE_COLUMNS,
     EDA_COLUMNS,
     GEOGRAPHY,
@@ -20,22 +21,12 @@ from gravity_trade.feature_metadata import FEATURE_METADATA
 from gravity_trade.paths import RAW
 from gravity_trade.preprocessing import FEATURES, lagged_links
 
+MISSING_THRESHOLD = 90.0
 BINARY = (
     *GEOGRAPHY,
     "fta_wto",
     *(f"{indicator}_{side}" for side in SIDES for indicator in ("gatt", "wto", "eu")),
 )
-RTA_LABELS = {
-    "none": "No agreement",
-    "unrecorded": "Agreement type unrecorded",
-    "unknown": "Agreement status unrecorded",
-    "1": "Customs union",
-    "2": "Customs union + economic integration",
-    "3": "Economic integration",
-    "4": "Free trade agreement",
-    "5": "Free trade + economic integration",
-    "7": "Partial scope + economic integration",
-}
 CORRELATION_FEATURES = [
     "log_gdp_o_lag",
     "log_pop_o_lag",
@@ -127,14 +118,14 @@ def mirror_trade(raw: pd.DataFrame) -> pd.DataFrame:
     return np.log(trades.where(trades.gt(0))).dropna(subset=["tradeflow_baci"])
 
 
-def category_effects(data: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+def category_effects(data: pd.DataFrame) -> pd.DataFrame:
     """Summarize observed log-trade contrasts and their sample sizes by group.
 
     Args:
         data: Input observations in the format described above.
 
     Returns:
-        Sorted binary contrasts and agreement-type summaries.
+        Binary contrasts sorted from lowest to highest.
     """
     binary = []
     for name in (feature for feature in BINARY if feature in data):
@@ -150,16 +141,7 @@ def category_effects(data: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
                     "n_no": groups.at[0, "size"],
                 }
             )
-    codes = data.rta_type.astype(str).str.removesuffix(".0")
-    blank = codes.eq("none")
-    codes = codes.mask(blank & data.fta_wto.eq(1), "unrecorded")
-    codes = codes.mask(blank & data.fta_wto.isna(), "unknown")
-    rta = data.groupby(codes).log_trade.agg(["size", "mean"])
-    baseline = rta.at["none", "mean"]
-    rta["contrast"] = rta["mean"] - baseline
-    codes = rta.index.astype(str).str.removesuffix(".0")
-    rta.index = codes.map(lambda code: RTA_LABELS.get(code, code))
-    return pd.DataFrame(binary).sort_values("contrast"), rta.sort_values("contrast")
+    return pd.DataFrame(binary).sort_values("contrast")
 
 
 def conditioned_distance(train: pd.DataFrame) -> pd.DataFrame:
@@ -294,6 +276,118 @@ def source_columns(raw_dir: Path = RAW) -> list[str]:
         return list(pd.read_csv(f, nrows=0).columns)
 
 
+def dataset_shapes(
+    raw: pd.DataFrame, data: pd.DataFrame, raw_dir: Path = RAW
+) -> pd.DataFrame:
+    """Compare the size and year span of the source file, loaded rows and sample.
+
+    Only the year column of the source file is read, in chunks of rows.
+
+    Args:
+        raw: Raw CEPII records returned by load_data.
+        data: Prepared observations returned by clean.
+        raw_dir: Directory that holds the pinned CEPII archive.
+
+    Returns:
+        Rows, columns and first and last year of the CEPII source file, the
+        loaded raw data and the modelling sample.
+    """
+    rows, first, last = 0, [], []
+    with ZipFile(raw_dir / RELEASE) as zipped, zipped.open("Gravity_V202211.csv") as f:
+        for chunk in pd.read_csv(f, usecols=["year"], chunksize=500_000):
+            rows += len(chunk)
+            first.append(chunk.year.min())
+            last.append(chunk.year.max())
+    return pd.DataFrame(
+        {
+            "rows": [rows, len(raw), len(data)],
+            "columns": [len(source_columns(raw_dir)), raw.shape[1], data.shape[1]],
+            "first_year": [min(first), raw.year.min(), data.year.min()],
+            "last_year": [max(last), raw.year.max(), data.year.max()],
+        },
+        index=["CEPII source file", "Loaded raw data", "Modelling sample"],
+    )
+
+
+def panel_dimensions(raw: pd.DataFrame, data: pd.DataFrame) -> pd.DataFrame:
+    """Count years, economies and directed pairs in loaded rows and the sample.
+
+    Args:
+        raw: Raw CEPII records returned by load_data.
+        data: Prepared observations returned by clean.
+
+    Returns:
+        One column per frame with its number of years, ISO3 economies,
+        country IDs where recorded, directed pairs and mean rows per year.
+    """
+
+    def count(frame: pd.DataFrame) -> dict[str, float]:
+        """Count the panel dimensions of one frame.
+
+        Args:
+            frame: Country-pair-year rows with ISO3 codes and a year.
+
+        Returns:
+            Panel dimensions keyed by their display name.
+        """
+        ids = ["country_id_o", "country_id_d"]
+        return {
+            "Years": frame.year.nunique(),
+            "Economies (ISO3 codes)": pd.concat([frame.iso3_o, frame.iso3_d]).nunique(),
+            "Country IDs (territorial versions apart)": (
+                pd.concat([frame[name] for name in ids]).nunique()
+                if set(ids) <= set(frame)
+                else np.nan
+            ),
+            "Directed pairs": len(frame[["iso3_o", "iso3_d"]].drop_duplicates()),
+            "Rows per year": len(frame) / frame.year.nunique(),
+        }
+
+    return pd.DataFrame(
+        {"Loaded raw data": count(raw), "Modelling sample": count(data)}
+    )
+
+
+def missing_screen(
+    raw_dir: Path = RAW,
+    years: tuple[int, int] = (1995, 2020),
+    threshold: float = MISSING_THRESHOLD,
+) -> pd.DataFrame:
+    """Screen every source column by its share of empty cells.
+
+    The archive is read in chunks of rows and only empty-cell counts are kept,
+    so the full file is never held in memory. A cell is missing only when it
+    is empty; zero is a recorded value.
+
+    Args:
+        raw_dir: Directory that holds the pinned CEPII archive.
+        years: Inclusive first and last years of the rows to screen.
+        threshold: Percentage of empty cells above which a column is dropped.
+
+    Returns:
+        One row per source column in file order with its empty cells, their
+        percentage, whether it exceeds threshold, and how load_data uses it.
+    """
+    empty = pd.Series(0, index=source_columns(raw_dir))
+    rows = 0
+    with ZipFile(raw_dir / RELEASE) as zipped, zipped.open("Gravity_V202211.csv") as f:
+        for chunk in pd.read_csv(f, chunksize=200_000, low_memory=False):
+            chunk = chunk.loc[chunk.year.between(*years)]
+            empty += chunk.isna().sum()
+            rows += len(chunk)
+    table = pd.DataFrame({"empty": empty, "missing_pct": 100 * empty / rows})
+    table["over_threshold"] = table.missing_pct.gt(threshold)
+    table["loaded_for"] = [
+        "modelling"
+        if name in COLUMNS
+        else "EDA only"
+        if name in EDA_COLUMNS
+        else "not read"
+        for name in table.index
+    ]
+    return table
+
+
 def _kind(values: pd.Series) -> str:
     """Classify a column as text, binary or numeric.
 
@@ -315,16 +409,13 @@ def column_overview(raw: pd.DataFrame) -> pd.DataFrame:
         raw: Raw CEPII country-pair-year records.
 
     Returns:
-        One row per loaded column with its pandas dtype, kind, purpose, percent
-        missing and number of distinct values.
+        One row per loaded column with its pandas dtype, kind, percent missing
+        and number of distinct values.
     """
     return pd.DataFrame(
         {
             "dtype": raw.dtypes.astype(str),
             "kind": [_kind(raw[name]) for name in raw],
-            "loaded_for": [
-                "EDA only" if name in EDA_COLUMNS else "modelling" for name in raw
-            ],
             "missing_pct": raw.isna().mean().mul(100),
             "distinct": raw.nunique(),
         }

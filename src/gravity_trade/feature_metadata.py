@@ -116,12 +116,6 @@ FEATURE_METADATA = {
         "diplo_disagreement",
         "Retain the source index; flag missing values in the pipeline.",
     ),
-    "rta_type": (
-        "Regional trade agreement type",
-        "category code",
-        "rta_type",
-        "Preserve type codes, using a separate category for unrecorded type.",
-    ),
 }
 for side, role in (("o", "Exporter"), ("d", "Importer")):
     FEATURE_METADATA.update(

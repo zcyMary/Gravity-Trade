@@ -42,7 +42,6 @@ LABELS = {
     "legal_new_d_3.0": "Importer legal origin: German civil law",
     "legal_new_d_4.0": "Importer legal origin: Scandinavian law",
     "legal_new_d_5.0": "Importer legal origin: Socialist law",
-    "rta_type_none": "Trade agreement type not recorded",
     "year": "Trade year",
     "gatt_o": "Exporter in GATT",
     "wto_o": "Exporter in WTO",
@@ -359,37 +358,26 @@ def trade_scatter(pairs: pd.DataFrame, mirrors: pd.DataFrame, out: Path) -> None
     plt.close(fig)
 
 
-def category_plot(binary: pd.DataFrame, rta: pd.DataFrame, out: Path) -> None:
-    """Plot descriptive mean log-trade contrasts for binaries and RTA categories.
+def category_plot(binary: pd.DataFrame, out: Path) -> None:
+    """Plot descriptive mean log-trade contrasts for binary indicators.
 
     Args:
         binary: Binary contrasts and subgroup counts.
-        rta: Agreement-type contrasts and category counts.
         out: Destination directory for generated tables or figures.
 
     Returns:
         None.
     """
-    fig, (left, right) = plt.subplots(1, 2, figsize=(13, 6.8), layout="constrained")
+    fig, ax = plt.subplots(figsize=(8, 6.8), layout="constrained")
     ordered = binary.sort_values("contrast")
-    bars = left.barh(
+    bars = ax.barh(
         [label(name) for name in ordered.feature], ordered.contrast, color=COLORS[0]
     )
-    left.bar_label(bars, fmt="%.2f", padding=3, fontsize=8)
-    left.set(
-        xlabel="Mean log trade, yes minus no",
-        title="Binary trade and country indicators",
-    )
-    category_labels = [
-        f"{name} (n={int(size):,})" for name, size in rta["size"].items()
-    ]
-    bars = right.barh(category_labels, rta.contrast, color=COLORS[1])
-    right.bar_label(bars, fmt="%.2f", padding=3, fontsize=8)
-    right.set(xlabel="Mean log trade relative to no agreement", title="Agreement type")
-    for ax in (left, right):
-        ax.axvline(0, color="#667780", linewidth=0.8)
-        ax.margins(x=0.2)
-    fig.suptitle("Mean exports differ across trade links and agreement types")
+    ax.bar_label(bars, fmt="%.2f", padding=3, fontsize=8)
+    ax.set(xlabel="Mean log trade, yes minus no")
+    ax.axvline(0, color="#667780", linewidth=0.8)
+    ax.margins(x=0.2)
+    fig.suptitle("Mean exports differ across binary trade links")
     fig.savefig(out / "category_effects.png", dpi=180)
     plt.close(fig)
 

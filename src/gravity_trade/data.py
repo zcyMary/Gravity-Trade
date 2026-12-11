@@ -28,7 +28,6 @@ GEOGRAPHY = [
 POLICY = [
     "fta_wto",
     "diplo_disagreement",
-    "rta_type",
     *[f"{item}_{side}" for side in SIDES for item in ("gatt", "wto", "eu")],
 ]
 MIRROR_COLUMNS = [
@@ -74,24 +73,25 @@ def load_data(
     raw_dir: Path = RAW,
     force_download: bool = False,
     *,
-    include_eda: bool = False,
+    all_columns: bool = False,
 ) -> pd.DataFrame:
     """Return raw CEPII observations for the inclusive year interval.
 
     years supplies the first and last calendar years.
     raw_dir contains the versioned ZIP.
     force_download refreshes it after validating the replacement.
-    The frame includes EDA_COLUMNS only when include_eda is true.
-    These are diagnostic-only observations. A checksum mismatch raises ValueError.
+    By default only COLUMNS are read; all_columns reads every source column,
+    so exploratory analysis can start before any column is chosen.
+    A checksum mismatch raises ValueError.
 
     Args:
         years: Inclusive first and last extraction years.
         raw_dir: Directory that holds the pinned CEPII archive.
         force_download: Redownload and verify the archive before using it.
-        include_eda: Read extra diagnostic-only source columns when true.
+        all_columns: Read every source column instead of COLUMNS when true.
 
     Returns:
-        A DataFrame of selected CEPII columns within the inclusive year interval.
+        A DataFrame of CEPII columns within the inclusive year interval.
     """
     archive = raw_dir / RELEASE
     if force_download or not archive.exists():
@@ -108,8 +108,9 @@ def load_data(
     with ZipFile(archive) as zipped, zipped.open("Gravity_V202211.csv") as stream:
         chunks = pd.read_csv(
             stream,
-            usecols=[*COLUMNS, *EDA_COLUMNS] if include_eda else COLUMNS,
+            usecols=None if all_columns else COLUMNS,
             chunksize=200_000,
+            low_memory=False,
         )
         return pd.concat(
             [chunk.loc[chunk.year.between(*years)] for chunk in chunks],
