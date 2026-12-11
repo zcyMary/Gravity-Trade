@@ -24,8 +24,8 @@ def test_reciprocal_trade_matches_year_and_direction() -> None:
     assert result.iloc[0].to_dict() == pytest.approx({"a_to_b": 3.0, "b_to_a": 6.0})
 
 
-def test_rta_blank_with_agreement_is_distinct() -> None:
-    """Use the WTO indicator to distinguish two meanings of a blank type."""
+def test_category_effects_keep_binary_indicators() -> None:
+    """Sort contrasts for 0/1 indicators and skip non-binary columns."""
     from gravity_trade.eda import category_effects
 
     frame = pd.DataFrame(
@@ -37,17 +37,14 @@ def test_rta_blank_with_agreement_is_distinct() -> None:
             "comleg_posttrans": [0, 1, 0],
             "comlang_off": [0, 1, 1],
             "fta_wto": [0, 1, 1],
-            "rta_type": ["none", "none", "4.0"],
             "log_trade": [2.0, 4.0, 6.0],
         }
     )
-    binary, rta = category_effects(frame)
+    binary = category_effects(frame)
     assert binary.contrast.is_monotonic_increasing
     assert "comrelig" not in set(binary.feature)
     assert {"col45", "sibling_ever", "comleg_posttrans"} <= set(binary.feature)
-    assert rta.at["No agreement", "size"] == 1
-    assert rta.at["Agreement type unrecorded", "contrast"] == 2
-    assert rta.at["Free trade agreement", "contrast"] == 4
+    assert binary.set_index("feature").at["fta_wto", "contrast"] == 3
 
 
 def test_gdp_coverage_loss_counts_missing_exporter() -> None:
@@ -125,11 +122,11 @@ def test_feature_overview_lists_present_features() -> None:
     from gravity_trade.eda import feature_overview
 
     frame = pd.DataFrame(
-        {"log_dist": [1.0, 3.0], "contig": [0.0, 1.0], "rta_type": ["none", "4.0"]}
+        {"log_dist": [1.0, 3.0], "contig": [0.0, 1.0], "legal_new_o": ["1.0", "3.0"]}
     )
     table = feature_overview(frame)
-    assert set(table.index) == {"log_dist", "contig", "rta_type"}
-    assert table.at["rta_type", "kind"] == "categorical"
+    assert set(table.index) == {"log_dist", "contig", "legal_new_o"}
+    assert table.at["legal_new_o", "kind"] == "categorical"
     assert table.at["contig", "kind"] == "binary"
     assert table.at["log_dist", "median"] == pytest.approx(2.0)
 
