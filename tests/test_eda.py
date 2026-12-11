@@ -189,3 +189,29 @@ def test_distance_measures_match_existing_versions() -> None:
     assert table.correlation.round(12).eq(1).all()
     assert table.missing_pct.round(2).to_dict()["distcap"] == 33.33
     assert table.missing_pct.drop("distcap").eq(0).all()
+
+
+@pytest.mark.parametrize(
+    ("threshold", "dropped"),
+    [(90.0, {"sparse"}), (40.0, {"sparse", "half"})],
+)
+def test_missing_screen_counts_empty_cells_only(
+    tmp_path: Path, threshold: float, dropped: set[str]
+) -> None:
+    """Count empty cells in screened years and treat zero as recorded."""
+    from zipfile import ZipFile
+
+    from gravity_trade.data import RELEASE
+    from gravity_trade.eda import missing_screen
+
+    lines = ["year,zeros,half,sparse", "1994,,,", "1995,0,1,", "1996,0,,"]
+    lines += [
+        f"{year},0,{year % 2 or ''},{'' if year < 2005 else 1}"
+        for year in range(1997, 2006)
+    ]
+    with ZipFile(tmp_path / RELEASE, "w") as zipped:
+        zipped.writestr("Gravity_V202211.csv", "\n".join(lines) + "\n")
+    table = missing_screen(tmp_path, years=(1995, 2005), threshold=threshold)
+    assert table.loc["zeros", "empty"] == 0
+    assert table.loc["sparse", "missing_pct"] == pytest.approx(100 * 10 / 11)
+    assert set(table.index[table.over_threshold]) == dropped
