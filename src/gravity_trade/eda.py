@@ -329,6 +329,35 @@ def column_overview(raw: pd.DataFrame) -> pd.DataFrame:
     )
 
 
+def duplicate_counts(raw: pd.DataFrame, data: pd.DataFrame) -> pd.Series:
+    """Count repeated rows and keys before and after cleaning.
+
+    CEPII keys raw rows by country ID, which separates territorial versions
+    that share one ISO3 code. The prepared data must hold one row per
+    exporter, importer and year.
+
+    Args:
+        raw: Raw CEPII country-pair-year records.
+        data: Prepared observations returned by clean.
+
+    Returns:
+        Counts of identical raw rows, repeated raw country-ID and ISO3
+        pair-years, and repeated prepared ISO3 pair-years.
+    """
+    keys = ["iso3_o", "iso3_d", "year"]
+    return pd.Series(
+        {
+            "Identical raw rows": raw.duplicated().sum(),
+            "Repeated raw country-ID pair-years": raw.duplicated(
+                ["country_id_o", "country_id_d", "year"]
+            ).sum(),
+            "Repeated raw ISO3 pair-years": raw.duplicated(keys).sum(),
+            "Repeated prepared ISO3 pair-years": data.duplicated(keys).sum(),
+        },
+        name="rows",
+    ).astype(int)
+
+
 def feature_overview(data: pd.DataFrame) -> pd.DataFrame:
     """Summarise each candidate predictor present in the prepared data.
 
