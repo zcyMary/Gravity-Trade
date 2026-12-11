@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gravity-trade"
+version = "1.0.0"
+description = "Predicting bilateral export values from CEPII gravity variables with GLMs and LightGBM."
+requires-python = ">=3.12,<3.13"
+dependencies = ["numpy", "scipy", "pandas", "pyarrow", "scikit-learn", "lightgbm", "glum", "optuna", "pydantic", "dalex", "pyyaml", "matplotlib", "joblib"]
+
+[project.scripts]
+gravity-prepare = "gravity_trade.preprocessing:main"
+gravity-train = "gravity_trade.model_training:main"
+
+[tool.mypy]
+ignore_missing_imports = true
+check_untyped_defs = true
+disallow_untyped_defs = true
+warn_unused_ignores = true
+
+[tool.pytest.ini_options]
+filterwarnings = [
+    'ignore:invalid escape sequence:SyntaxWarning:(dalex\._explainer\.helper|.*[\\/]dalex[\\/]_explainer[\\/]helper)$',
+    'ignore:pkg_resources is deprecated as an API:UserWarning:dalex\._global_checks',
+    'ignore:Parameter .variable_splits. overrides .variables.:UserWarning:dalex\.predict_explanations\._ceteris_paribus\.checks',
+    'ignore:distutils Version classes are deprecated:DeprecationWarning:dalex\.predict_explanations\._ceteris_paribus\.utils',
+    'ignore:The convert_floating keyword in DataFrame.convert_dtypes is deprecated:pandas.errors.Pandas4Warning:dalex\.predict_explanations\._ceteris_paribus\.utils',
+]
