@@ -212,3 +212,40 @@ def test_missing_screen_counts_empty_cells_only(
     assert table.loc["zeros", "empty"] == 0
     assert table.loc["sparse", "missing_pct"] == pytest.approx(100 * 10 / 11)
     assert set(table.index[table.over_threshold]) == dropped
+
+
+def test_dataset_shapes_counts_every_source_row(tmp_path: Path) -> None:
+    """Count source rows across all years and report each frame's year span."""
+    from zipfile import ZipFile
+
+    from gravity_trade.data import RELEASE
+    from gravity_trade.eda import dataset_shapes
+
+    with ZipFile(tmp_path / RELEASE, "w") as zipped:
+        zipped.writestr("Gravity_V202211.csv", "year,iso3_o\n1990,A\n1995,A\n1996,B\n")
+    raw = pd.DataFrame({"year": [1995, 1996], "iso3_o": ["A", "B"]})
+    table = dataset_shapes(raw, raw.iloc[[1]], tmp_path)
+    assert table.loc["CEPII source file"].to_list() == [3, 2, 1990, 1996]
+    assert table.loc["Modelling sample"].to_list() == [1, 2, 1996, 1996]
+
+
+def test_panel_dimensions_treat_directions_as_distinct_pairs() -> None:
+    """Count A to B and B to A as two directed pairs of two economies."""
+    from gravity_trade.eda import panel_dimensions
+
+    rows = pd.DataFrame(
+        {
+            "year": [2000, 2000, 2001],
+            "iso3_o": ["AAA", "BBB", "AAA"],
+            "iso3_d": ["BBB", "AAA", "BBB"],
+            "country_id_o": ["AAA", "BBB", "AAA"],
+            "country_id_d": ["BBB", "AAA", "BBB"],
+        }
+    )
+    table = panel_dimensions(rows, rows.drop(columns=["country_id_o", "country_id_d"]))
+    assert table.at["Directed pairs", "Loaded raw data"] == 2
+    assert table.at["Economies (ISO3 codes)", "Modelling sample"] == 2
+    assert table.at["Rows per year", "Loaded raw data"] == 1.5
+    assert pd.isna(
+        table.at["Country IDs (territorial versions apart)", "Modelling sample"]
+    )
