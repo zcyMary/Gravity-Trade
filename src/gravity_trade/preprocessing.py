@@ -1,5 +1,7 @@
 """Build the intensive-margin sample of positive bilateral exports."""
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 
@@ -156,6 +158,35 @@ def validate_prepared(data: pd.DataFrame) -> None:
         raise ValueError("Prepared pair_id does not match the two endpoint codes.")
 
 
+def save_prepared(
+    data: pd.DataFrame,
+    audit: pd.Series,
+    path: Path = PREPARED,
+    results: Path = RESULTS,
+) -> Path:
+    """Validate and write the prepared Parquet, cleaning audit and manifest.
+
+    Both the prepare command and the EDA notebook call this function, so they
+    write the same file.
+
+    Args:
+        data: Prepared observations returned by clean.
+        audit: Sequential row counts returned by clean.
+        path: Destination Parquet file.
+        results: Directory for the audit and feature manifest.
+
+    Returns:
+        Path of the written Parquet file.
+    """
+    validate_prepared(data)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    results.mkdir(parents=True, exist_ok=True)
+    data.to_parquet(path, index=False)
+    audit.rename("rows").to_csv(results / "cleaning.csv")
+    feature_dictionary(data).to_csv(results / "features.csv")
+    return path
+
+
 def main() -> None:
     """Write the Parquet, cleaning audit and feature manifest.
 
@@ -166,11 +197,7 @@ def main() -> None:
         None.
     """
     data, audit = clean(load_data())
-    validate_prepared(data)
-    RESULTS.mkdir(parents=True, exist_ok=True)
-    data.to_parquet(PREPARED, index=False)
-    audit.rename("rows").to_csv(RESULTS / "cleaning.csv")
-    feature_dictionary(data).to_csv(RESULTS / "features.csv")
+    save_prepared(data, audit)
     print(audit.to_string())
 
 

@@ -247,3 +247,61 @@ def test_panel_dimensions_treat_directions_as_distinct_pairs() -> None:
     assert pd.isna(
         table.at["Country IDs (territorial versions apart)", "Modelling sample"]
     )
+
+
+def test_feature_decisions_match_loaded_columns() -> None:
+    """Keep exactly the source columns that the modelling loader reads."""
+    from gravity_trade.data import COLUMNS
+    from gravity_trade.eda import FEATURE_DECISIONS, REDUNDANT_WITH
+
+    used = {
+        name
+        for name, (_, decision, _) in FEATURE_DECISIONS.items()
+        if decision != "drop"
+    }
+    dropped_by_design = {"gdpcap_o", "gdpcap_d"}
+    assert used == set(COLUMNS) - dropped_by_design
+    assert set(REDUNDANT_WITH) <= set(FEATURE_DECISIONS)
+
+
+def test_column_roles_partition_columns() -> None:
+    """Assign every column to exactly one role, treating codes as categories."""
+    from gravity_trade.eda import column_roles
+
+    frame = pd.DataFrame(
+        {
+            "year": [1995, 1996, 1997],
+            "iso3_o": ["AAA", "BBB", "CCC"],
+            "legal_new_o": [1.0, 2.0, 3.0],
+            "contig": [0, 1, 0],
+            "dist": [10.0, 20.0, 35.5],
+        }
+    )
+    roles = column_roles(frame)
+    assert roles["discrete"].tolist() == ["year"]
+    assert set(roles["nominal"]) == {"iso3_o", "legal_new_o"}
+    assert roles["binary"].tolist() == ["contig"]
+    assert roles["measurement"].tolist() == ["dist"]
+
+
+def test_outlier_shares_shrink_after_log() -> None:
+    """Report fewer Tukey outliers on the log scale for a lognormal tail."""
+    import numpy as np
+
+    from gravity_trade.eda import outlier_shares
+
+    values = pd.Series(np.exp(np.random.default_rng(0).normal(size=5_000)))
+    table = outlier_shares(pd.DataFrame({"x": values}), ["x"])
+    assert table.at["x", "outside_fences_pct"] > table.at["x", "outside_fences_log_pct"]
+    assert table.at["x", "nonpositive"] == 0
+
+
+def test_binary_associations_contrast() -> None:
+    """Compute the mean outcome difference between ones and zeros."""
+    from gravity_trade.eda import binary_associations
+
+    frame = pd.DataFrame({"flag": [0, 0, 1, None]})
+    outcome = pd.Series([1.0, 3.0, 6.0, 9.0])
+    table = binary_associations(frame, outcome, pd.Index(["flag"]))
+    assert table.at["flag", "mean_1_minus_0"] == pytest.approx(4.0)
+    assert table.at["flag", "missing"] == "1 | 9.00 | 9.00"

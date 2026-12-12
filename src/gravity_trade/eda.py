@@ -537,3 +537,674 @@ def target_correlation(
         }
     table = pd.DataFrame.from_dict(rows, orient="index")
     return table.loc[table.spearman.abs().sort_values(ascending=False).index]
+
+
+# Source codes stored as numbers that identify a category, not a quantity.
+CATEGORICAL_CODES = {
+    "iso3num_o",
+    "iso3num_d",
+    "legal_old_o",
+    "legal_old_d",
+    "legal_new_o",
+    "legal_new_d",
+    "pop_source_o",
+    "pop_source_d",
+    "gdp_source_o",
+    "gdp_source_d",
+    "rta_type",
+    "rta_coverage",
+}
+# Years, counts and offsets: ordered but discrete.
+DISCRETE_CODES = {
+    "year",
+    "col_dep_end_year",
+    "sever_year",
+    "gmt_offset_2020_o",
+    "gmt_offset_2020_d",
+    "entry_proc_o",
+    "entry_proc_d",
+}
+TARGET = "tradeflow_baci"
+
+
+def column_roles(raw: pd.DataFrame) -> dict[str, pd.Index]:
+    """Split source columns by meaning rather than by storage type.
+
+    Country identifiers and source or legal codes are categories even when
+    stored as numbers; years, counts and offsets are discrete but ordered.
+
+    Args:
+        raw: Raw CEPII records with every source column.
+
+    Returns:
+        Disjoint column groups covering every column: "binary" 0/1 flags,
+        "discrete" ordered codes, "nominal" categories and "measurement"
+        continuous quantities.
+    """
+    kinds = pd.Series({name: _kind(raw[name]) for name in raw})
+    binary = kinds.index[kinds.eq("binary") & ~kinds.index.isin(CATEGORICAL_CODES)]
+    discrete = pd.Index([name for name in raw if name in DISCRETE_CODES])
+    nominal = pd.Index(
+        [
+            name
+            for name in raw
+            if (kinds[name] == "text" or name in CATEGORICAL_CODES)
+            and name not in DISCRETE_CODES
+        ]
+    )
+    used = binary.union(discrete).union(nominal)
+    measurement = pd.Index([name for name in raw if name not in used])
+    return {
+        "binary": binary,
+        "discrete": discrete,
+        "nominal": nominal,
+        "measurement": measurement,
+    }
+
+
+def measurement_summary(frame: pd.DataFrame, columns: pd.Index) -> pd.DataFrame:
+    """Describe continuous columns with tail percentiles, gaps and zeros.
+
+    Args:
+        frame: Observations holding the columns.
+        columns: Continuous columns to describe.
+
+    Returns:
+        One row per column with observed, missing and zero counts and the
+        usual descriptive statistics including the 1st and 99th percentiles.
+    """
+    values = frame[columns]
+    table = values.describe(percentiles=[0.01, 0.25, 0.5, 0.75, 0.99]).T
+    table = table.rename(columns={"count": "observed"})
+    table.insert(1, "missing", values.isna().sum())
+    table.insert(2, "zero", values.eq(0).sum())
+    return table
+
+
+def binary_summary(frame: pd.DataFrame, columns: pd.Index) -> pd.DataFrame:
+    """Count zeros, ones, gaps and unexpected values of 0/1 flags.
+
+    Args:
+        frame: Observations holding the columns.
+        columns: Binary indicator columns.
+
+    Returns:
+        One row per flag with its counts and the share of all rows equal to one.
+    """
+    rows = {}
+    for name in columns:
+        values = frame[name]
+        zero, one, missing = values.eq(0).sum(), values.eq(1).sum(), values.isna().sum()
+        rows[name] = {
+            "0": zero,
+            "1": one,
+            "missing": missing,
+            "other": len(values) - zero - one - missing,
+            "1_pct_of_all": 100 * one / len(values),
+        }
+    return pd.DataFrame.from_dict(rows, orient="index")
+
+
+def frequency_summary(
+    frame: pd.DataFrame, columns: pd.Index, top: int = 8
+) -> pd.DataFrame:
+    """List the most frequent levels of categorical and discrete columns.
+
+    Args:
+        frame: Observations holding the columns.
+        columns: Categorical or discrete columns.
+        top: Number of levels to show per column.
+
+    Returns:
+        One row per column with distinct levels, gaps, the top levels with
+        their row counts, and the rows in all remaining levels.
+    """
+    rows = {}
+    for name in columns:
+        counts = frame[name].value_counts(dropna=True)
+        rows[name] = {
+            "distinct_observed": len(counts),
+            "missing": frame[name].isna().sum(),
+            "top_levels (rows)": " | ".join(
+                f"{value}: {count:,}" for value, count in counts.head(top).items()
+            ),
+            "other_observed_rows": counts.iloc[top:].sum(),
+        }
+    return pd.DataFrame.from_dict(rows, orient="index")
+
+
+def quality_checks(raw: pd.DataFrame) -> pd.Series:
+    """Count duplicate keys and values outside their valid domain.
+
+    Args:
+        raw: Raw CEPII country-pair-year records.
+
+    Returns:
+        Number of rows failing each check.
+    """
+    key = ["country_id_o", "country_id_d", "year"]
+    cross_border = raw.iso3_o.ne(raw.iso3_d)
+    return pd.Series(
+        {
+            "Extra identical rows": raw.duplicated().sum(),
+            "Extra country-ID pair-years": raw.duplicated(key).sum(),
+            "Extra ISO3 pair-years": raw.duplicated(["iso3_o", "iso3_d", "year"]).sum(),
+            "Rows with missing key fields": raw[key].isna().any(axis=1).sum(),
+            "Negative BACI values": raw.tradeflow_baci.lt(0).sum(),
+            "Nonpositive GDP (exporter)": raw.gdp_o.le(0).sum(),
+            "Nonpositive GDP (importer)": raw.gdp_d.le(0).sum(),
+            "Nonpositive cross-border distance": raw.loc[cross_border, "dist"]
+            .le(0)
+            .sum(),
+            "Contiguity outside {0, 1}": (
+                raw.contig.notna() & ~raw.contig.isin([0, 1])
+            ).sum(),
+            "Common religion outside [0, 1]": (
+                raw.comrelig.notna() & ~raw.comrelig.between(0, 1)
+            ).sum(),
+        },
+        name="rows",
+    ).astype(int)
+
+
+def target_counts(target: pd.Series) -> pd.DataFrame:
+    """Separate missing, zero, negative and positive values of the target.
+
+    Args:
+        target: Raw BACI trade values.
+
+    Returns:
+        Row counts and percentage shares of each outcome type.
+    """
+    counts = pd.Series(
+        {
+            "Missing": target.isna().sum(),
+            "Zero": target.eq(0).sum(),
+            "Negative": target.lt(0).sum(),
+            "Positive": target.gt(0).sum(),
+        }
+    )
+    return pd.DataFrame({"rows": counts, "share_pct": 100 * counts / len(target)})
+
+
+def annual_target(raw: pd.DataFrame) -> pd.DataFrame:
+    """Summarize BACI coverage and positive trade totals by year.
+
+    Args:
+        raw: Raw CEPII country-pair-year records.
+
+    Returns:
+        Rows, recorded values, percent missing, median and total positive
+        trade for each year.
+    """
+    by_year = raw.groupby("year").tradeflow_baci
+    annual = by_year.agg(rows="size", recorded="count", median_baci="median")
+    annual["missing_pct"] = 100 * (1 - annual.recorded / annual.rows)
+    annual["positive_total"] = (
+        raw.tradeflow_baci.where(raw.tradeflow_baci.gt(0))
+        .groupby(raw.year)
+        .sum(min_count=1)
+    )
+    return annual
+
+
+def country_target_coverage(raw: pd.DataFrame, side: str = "o") -> pd.DataFrame:
+    """Rank economies by the share of their rows with missing BACI.
+
+    Args:
+        raw: Raw CEPII country-pair-year records.
+        side: "o" for exporters or "d" for importers.
+
+    Returns:
+        Rows, recorded values, percent missing and whether the entity exists,
+        sorted with the least covered economies first.
+    """
+    groups = raw.groupby(f"iso3_{side}")
+    table = groups.tradeflow_baci.agg(rows="size", recorded="count")
+    table["missing_pct"] = 100 * (1 - table.recorded / table.rows)
+    table["exists_share"] = groups[f"country_exists_{side}"].mean()
+    return table.sort_values(["missing_pct", "rows"], ascending=False)
+
+
+def study_population(raw: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
+    """Return the rows the research question covers, with every source column.
+
+    These are positive BACI exports between two existing economies in
+    1996-2020, the same rows clean starts from before it requires lagged GDP.
+    Lagged GDP and population are attached for later checks.
+
+    Args:
+        raw: Raw CEPII records, including 1995 for the lags.
+
+    Returns:
+        Study rows and the row count after each scope filter.
+    """
+    study, counts = lagged_links(raw)
+    return study, pd.Series(counts, name="rows")
+
+
+def missing_by_scope(raw: pd.DataFrame, study: pd.DataFrame) -> pd.DataFrame:
+    """Compare missing shares in the raw window and in the study population.
+
+    Args:
+        raw: Raw CEPII country-pair-year records.
+        study: Rows returned by study_population.
+
+    Returns:
+        Percent missing per source column in each frame, sorted by the study
+        share.
+    """
+    table = pd.DataFrame(
+        {
+            "raw_missing_pct": raw.isna().mean().mul(100),
+            "study_missing_pct": study[raw.columns].isna().mean().mul(100),
+        }
+    )
+    return table.sort_values("study_missing_pct", ascending=False)
+
+
+def ordered_associations(
+    frame: pd.DataFrame, outcome: pd.Series, columns: pd.Index
+) -> pd.DataFrame:
+    """Correlate each numeric or ordered column with the outcome separately.
+
+    Each column uses the rows where it is observed, so coverage can differ.
+
+    Args:
+        frame: Observations aligned with outcome.
+        columns: Numeric or ordered columns.
+        outcome: Outcome values, for example log positive trade.
+
+    Returns:
+        Pearson and Spearman correlations and the rows matched per column.
+    """
+    rows = {}
+    for name in columns:
+        x = frame[name].dropna()
+        y = outcome.loc[x.index]
+        defined = x.nunique() > 1 and y.nunique() > 1
+        rows[name] = {
+            "Pearson": x.corr(y) if defined else np.nan,
+            "Spearman": x.corr(y, method="spearman") if defined else np.nan,
+            "matched_rows": len(x),
+            "missing_rows": len(outcome) - len(x),
+        }
+    return pd.DataFrame.from_dict(rows, orient="index")
+
+
+def _group_trade(values: pd.Series) -> str:
+    """Format the size, mean and median of one group's outcome values.
+
+    Args:
+        values: Outcome values in the group.
+
+    Returns:
+        "rows | mean | median", or "0" for an empty group.
+    """
+    if values.empty:
+        return "0"
+    return f"{len(values):,} | {values.mean():.2f} | {values.median():.2f}"
+
+
+def binary_associations(
+    frame: pd.DataFrame, outcome: pd.Series, columns: pd.Index
+) -> pd.DataFrame:
+    """Summarize the outcome for each value of every binary flag.
+
+    Args:
+        frame: Observations aligned with outcome.
+        outcome: Outcome values.
+        columns: Binary indicator columns.
+
+    Returns:
+        One row per flag with "rows | mean | median" for 0, 1 and missing,
+        and the mean difference between ones and zeros.
+    """
+    rows = {}
+    for name in columns:
+        x = frame[name]
+        rows[name] = {
+            "0": _group_trade(outcome[x.eq(0)]),
+            "1": _group_trade(outcome[x.eq(1)]),
+            "missing": _group_trade(outcome[x.isna()]),
+            "mean_1_minus_0": outcome[x.eq(1)].mean() - outcome[x.eq(0)].mean(),
+        }
+    return pd.DataFrame.from_dict(rows, orient="index")
+
+
+def nominal_associations(
+    frame: pd.DataFrame, outcome: pd.Series, columns: pd.Index, top: int = 3
+) -> pd.DataFrame:
+    """Summarize the outcome for the most frequent levels of each category.
+
+    Args:
+        frame: Observations aligned with outcome.
+        outcome: Outcome values.
+        columns: Nominal columns.
+        top: Number of most frequent levels to show.
+
+    Returns:
+        One row per column; each rank cell is "level | rows | mean | median".
+    """
+    rows = {}
+    for name in columns:
+        x = frame[name]
+        levels = x.value_counts(dropna=True).head(top).index
+        rows[name] = {
+            f"rank_{rank + 1}": (
+                f"{levels[rank]} | {_group_trade(outcome[x.eq(levels[rank])])}"
+                if rank < len(levels)
+                else "—"
+            )
+            for rank in range(top)
+        }
+    return pd.DataFrame.from_dict(rows, orient="index")
+
+
+def _cramers_v(left: np.ndarray, right: np.ndarray) -> float:
+    """Return bias-corrected Cramér's V for two factorized label arrays.
+
+    Args:
+        left: Integer codes, with -1 for missing.
+        right: Integer codes, with -1 for missing.
+
+    Returns:
+        Association on a 0-1 scale, NaN with fewer than 30 rows or one level.
+    """
+    valid = (left >= 0) & (right >= 0)
+    n = valid.sum()
+    if n < 30:
+        return np.nan
+    a, a_levels = pd.factorize(left[valid])
+    b, b_levels = pd.factorize(right[valid])
+    rows, cols = len(a_levels), len(b_levels)
+    if min(rows, cols) < 2:
+        return np.nan
+    observed = np.bincount(a * cols + b, minlength=rows * cols).reshape(rows, cols)
+    expected = np.outer(observed.sum(axis=1), observed.sum(axis=0)) / n
+    phi_squared = np.sum((observed - expected) ** 2 / expected) / n
+    bias = (rows - 1) * (cols - 1) / (n - 1)
+    adjusted_rows = rows - (rows - 1) ** 2 / (n - 1)
+    adjusted_cols = cols - (cols - 1) ** 2 / (n - 1)
+    scale = min(adjusted_rows - 1, adjusted_cols - 1)
+    return np.sqrt(max(phi_squared - bias, 0) / scale) if scale > 0 else np.nan
+
+
+def _correlation_ratio(labels: np.ndarray, values: np.ndarray) -> float:
+    """Return the correlation ratio (eta) of numeric values across categories.
+
+    Args:
+        labels: Integer codes, with -1 for missing.
+        values: Numeric values, NaN for missing.
+
+    Returns:
+        Eta on a 0-1 scale, NaN with fewer than 30 rows or no variation.
+    """
+    valid = (labels >= 0) & np.isfinite(values)
+    if valid.sum() < 30:
+        return np.nan
+    codes, levels = pd.factorize(labels[valid])
+    centered = values[valid] - values[valid].mean()
+    total = np.dot(centered, centered)
+    if len(levels) < 2 or total <= 0:
+        return np.nan
+    between = np.sum(np.bincount(codes, weights=centered) ** 2 / np.bincount(codes))
+    return float(np.sqrt(np.clip(between / total, 0, 1)))
+
+
+def association_matrices(
+    frame: pd.DataFrame, ranked: pd.Index, nominal: pd.Index
+) -> dict[str, pd.DataFrame]:
+    """Compute pairwise associations suited to each pair of column types.
+
+    Each cell uses the rows where both columns are observed and is blank
+    with fewer than 30 such rows or no variation.
+
+    Args:
+        frame: Observations, usually a random sample.
+        ranked: Numeric, ordered and binary columns.
+        nominal: Nominal columns.
+
+    Returns:
+        "spearman" among ranked columns, "cramers_v" among nominal columns and
+        "eta" with nominal rows and ranked columns.
+    """
+    spearman = frame[ranked].corr(method="spearman", min_periods=30)
+    codes = {name: pd.factorize(frame[name])[0] for name in nominal}
+    values = {
+        name: frame[name].to_numpy(dtype=float, na_value=np.nan) for name in ranked
+    }
+    cramers = pd.DataFrame(np.nan, index=nominal, columns=nominal)
+    for i, left in enumerate(nominal):
+        for right in nominal[i:]:
+            score = _cramers_v(codes[left], codes[right])
+            cramers.loc[left, right] = cramers.loc[right, left] = score
+    eta = pd.DataFrame(
+        {
+            variable: [_correlation_ratio(codes[c], values[variable]) for c in nominal]
+            for variable in ranked
+        },
+        index=nominal,
+    )
+    return {"spearman": spearman, "cramers_v": cramers, "eta": eta}
+
+
+def outlier_shares(frame: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
+    """Count values beyond 1.5 interquartile ranges, in levels and in logs.
+
+    A large drop after the log shows that the "outliers" are the long right
+    tail of a skewed quantity rather than isolated errors.
+
+    Args:
+        frame: Observations holding the columns.
+        columns: Positive continuous columns.
+
+    Returns:
+        Percent of observed values outside the Tukey fences and skewness,
+        before and after taking natural logs of positive values.
+    """
+
+    def beyond(values: pd.Series) -> float:
+        q1, q3 = values.quantile([0.25, 0.75])
+        fence = 1.5 * (q3 - q1)
+        return 100 * (values.lt(q1 - fence) | values.gt(q3 + fence)).mean()
+
+    rows = {}
+    for name in columns:
+        values = frame[name].dropna()
+        logs = np.log(values[values.gt(0)])
+        rows[name] = {
+            "observed": len(values),
+            "nonpositive": int(values.le(0).sum()),
+            "outside_fences_pct": beyond(values),
+            "outside_fences_log_pct": beyond(logs),
+            "skew": values.skew(),
+            "skew_log": logs.skew(),
+        }
+    return pd.DataFrame.from_dict(rows, orient="index")
+
+
+# Every source column with the decision taken for modelling and the reason.
+_KEEP, _TRANSFORM, _KEY, _TARGET = "keep", "keep (transformed)", "key/filter", "target"
+_DROP = "drop"
+FEATURE_DECISIONS: dict[str, tuple[str, str, str]] = {
+    "year": ("context", _KEEP, "Captures common shocks and changing coverage."),
+    "country_id_o": ("identifier", _KEY, "Joins exact previous-year GDP by entity."),
+    "country_id_d": ("identifier", _KEY, "Joins exact previous-year GDP by entity."),
+    "iso3_o": ("identifier", _KEY, "Pair key for the split and country effects."),
+    "iso3_d": ("identifier", _KEY, "Pair key for the split and country effects."),
+    "iso3num_o": ("identifier", _DROP, "Numeric duplicate of iso3_o."),
+    "iso3num_d": ("identifier", _DROP, "Numeric duplicate of iso3_d."),
+    "country_exists_o": (
+        "identifier",
+        _KEY,
+        "Filter: drop entities that no longer exist.",
+    ),
+    "country_exists_d": (
+        "identifier",
+        _KEY,
+        "Filter: drop entities that no longer exist.",
+    ),
+    "gmt_offset_2020_o": ("geography", _TRANSFORM, "Combined into time_gap."),
+    "gmt_offset_2020_d": ("geography", _TRANSFORM, "Combined into time_gap."),
+    "dist": ("geography", _TRANSFORM, "Core gravity distance; used as log_dist."),
+    "distcap": ("geography", _DROP, "Redundant with dist."),
+    "distw_harmonic": ("geography", _DROP, "Redundant with dist."),
+    "distw_arithmetic": ("geography", _DROP, "Redundant with dist."),
+    "distw_harmonic_jh": ("geography", _DROP, "Redundant with dist; low coverage."),
+    "distw_arithmetic_jh": ("geography", _DROP, "Redundant with dist; low coverage."),
+    "main_city_source_o": (
+        "metadata",
+        _DROP,
+        "Documents a data source, not a country trait.",
+    ),
+    "main_city_source_d": (
+        "metadata",
+        _DROP,
+        "Documents a data source, not a country trait.",
+    ),
+    "contig": ("geography", _KEEP, "Shared border; strong positive contrast."),
+    "diplo_disagreement": ("policy", _KEEP, "Political distance between partners."),
+    "scaled_sci_2021": ("social", _DROP, "Measured in 2021, after every target year."),
+    "comlang_off": ("culture", _KEEP, "Common official language."),
+    "comlang_ethno": ("culture", _KEEP, "Common spoken language."),
+    "comcol": ("history", _KEEP, "Common coloniser."),
+    "col45": ("history", _KEEP, "Colonial link after 1945."),
+    "legal_old_o": ("institutions", _DROP, "Superseded by legal_new_o."),
+    "legal_old_d": ("institutions", _DROP, "Superseded by legal_new_d."),
+    "legal_new_o": ("institutions", _KEEP, "Legal origin, as a category."),
+    "legal_new_d": ("institutions", _KEEP, "Legal origin, as a category."),
+    "comleg_pretrans": ("institutions", _DROP, "Redundant with comleg_posttrans."),
+    "comleg_posttrans": ("institutions", _KEEP, "Common legal origin today."),
+    "transition_legalchange": (
+        "institutions",
+        _DROP,
+        "Derivable from the two legal flags.",
+    ),
+    "comrelig": ("culture", _KEEP, "Religious proximity index."),
+    "heg_o": ("history", _DROP, "Rare flag (<0.4% ones) covered by col_dep_ever."),
+    "heg_d": ("history", _DROP, "Rare flag (<0.4% ones) covered by col_dep_ever."),
+    "col_dep_ever": ("history", _KEEP, "Any past colonial dependency."),
+    "col_dep": ("history", _DROP, "Rare current flag covered by col_dep_ever."),
+    "col_dep_end_year": ("history", _DROP, "Over 98% missing."),
+    "col_dep_end_conflict": ("history", _DROP, "Over 98% missing."),
+    "empire": ("history", _DROP, "Over 98% missing."),
+    "sibling_ever": ("history", _KEEP, "Shared past polity."),
+    "sibling": ("history", _DROP, "Current subset of sibling_ever."),
+    "sever_year": ("history", _DROP, "Mostly missing; defined only for siblings."),
+    "sib_conflict": ("history", _DROP, "Mostly missing; defined only for siblings."),
+    "pop_o": ("size", _TRANSFORM, "Lagged one year and logged."),
+    "pop_d": ("size", _TRANSFORM, "Lagged one year and logged."),
+    "gdp_o": ("size", _TRANSFORM, "Core gravity mass; lagged one year and logged."),
+    "gdp_d": ("size", _TRANSFORM, "Core gravity mass; lagged one year and logged."),
+    "gdpcap_o": ("size", _DROP, "Equals GDP over population, both already used."),
+    "gdpcap_d": ("size", _DROP, "Equals GDP over population, both already used."),
+    "pop_source_o": ("metadata", _DROP, "Documents a data source."),
+    "pop_source_d": ("metadata", _DROP, "Documents a data source."),
+    "gdp_source_o": ("metadata", _DROP, "Documents a data source."),
+    "gdp_source_d": ("metadata", _DROP, "Documents a data source."),
+    "gdp_ppp_o": ("size", _DROP, "Alternative GDP measure; redundant, lower coverage."),
+    "gdp_ppp_d": ("size", _DROP, "Alternative GDP measure; redundant, lower coverage."),
+    "gdpcap_ppp_o": ("size", _DROP, "Alternative per-capita measure; redundant."),
+    "gdpcap_ppp_d": ("size", _DROP, "Alternative per-capita measure; redundant."),
+    "pop_pwt_o": ("size", _DROP, "Alternative population; redundant, lower coverage."),
+    "pop_pwt_d": ("size", _DROP, "Alternative population; redundant, lower coverage."),
+    "gdp_ppp_pwt_o": (
+        "size",
+        _DROP,
+        "Alternative GDP measure; redundant, lower coverage.",
+    ),
+    "gdp_ppp_pwt_d": (
+        "size",
+        _DROP,
+        "Alternative GDP measure; redundant, lower coverage.",
+    ),
+    "gatt_o": ("policy", _KEEP, "GATT membership."),
+    "gatt_d": ("policy", _KEEP, "GATT membership."),
+    "wto_o": ("policy", _KEEP, "WTO membership."),
+    "wto_d": ("policy", _KEEP, "WTO membership."),
+    "eu_o": ("policy", _KEEP, "EU membership."),
+    "eu_d": ("policy", _KEEP, "EU membership."),
+    "fta_wto": ("policy", _KEEP, "Trade agreement in force."),
+    "fta_wto_raw": ("policy", _DROP, "Unharmonised version of fta_wto."),
+    "rta_coverage": ("policy", _DROP, "Over 90% missing; fta_wto covers agreements."),
+    "rta_type": ("policy", _DROP, "Over 90% missing; fta_wto covers agreements."),
+    "entry_cost_o": ("business", _DROP, "About half missing; short year coverage."),
+    "entry_cost_d": ("business", _DROP, "About half missing; short year coverage."),
+    "entry_proc_o": ("business", _DROP, "About half missing; short year coverage."),
+    "entry_proc_d": ("business", _DROP, "About half missing; short year coverage."),
+    "entry_time_o": ("business", _DROP, "About half missing; short year coverage."),
+    "entry_time_d": ("business", _DROP, "About half missing; short year coverage."),
+    "entry_tp_o": ("business", _DROP, "About half missing; short year coverage."),
+    "entry_tp_d": ("business", _DROP, "About half missing; short year coverage."),
+    "tradeflow_comtrade_o": (
+        "trade",
+        _DROP,
+        "Leakage: same-year report of the target.",
+    ),
+    "tradeflow_comtrade_d": (
+        "trade",
+        _DROP,
+        "Leakage: same-year report of the target.",
+    ),
+    "tradeflow_baci": ("trade", _TARGET, "Prediction target, modelled in logs."),
+    "manuf_tradeflow_baci": ("trade", _DROP, "Leakage: a component of the target."),
+    "tradeflow_imf_o": ("trade", _DROP, "Leakage: same-year report of the target."),
+    "tradeflow_imf_d": ("trade", _DROP, "Leakage: same-year report of the target."),
+}
+# Kept counterpart used to measure the redundancy of a dropped column.
+REDUNDANT_WITH = {
+    "distcap": "dist",
+    "distw_harmonic": "dist",
+    "distw_arithmetic": "dist",
+    "distw_harmonic_jh": "dist",
+    "distw_arithmetic_jh": "dist",
+    "iso3num_o": None,
+    "gdpcap_o": "gdp_o",
+    "gdpcap_d": "gdp_d",
+    "gdp_ppp_o": "gdp_o",
+    "gdp_ppp_d": "gdp_d",
+    "gdpcap_ppp_o": "gdpcap_o",
+    "gdpcap_ppp_d": "gdpcap_d",
+    "pop_pwt_o": "pop_o",
+    "pop_pwt_d": "pop_d",
+    "gdp_ppp_pwt_o": "gdp_o",
+    "gdp_ppp_pwt_d": "gdp_d",
+    "comleg_pretrans": "comleg_posttrans",
+    "sibling": "sibling_ever",
+    "col_dep": "col_dep_ever",
+    "fta_wto_raw": "fta_wto",
+    "tradeflow_comtrade_o": TARGET,
+    "tradeflow_comtrade_d": TARGET,
+    "manuf_tradeflow_baci": TARGET,
+    "tradeflow_imf_o": TARGET,
+    "tradeflow_imf_d": TARGET,
+}
+
+
+def feature_decisions(study: pd.DataFrame) -> pd.DataFrame:
+    """Tabulate the modelling decision for every source column with evidence.
+
+    Evidence is measured on the study population: the share missing, and for
+    columns dropped as redundant or leaking, the Spearman correlation with the
+    kept column or target they duplicate.
+
+    Args:
+        study: Rows returned by study_population.
+
+    Returns:
+        One row per source column, in source order, with its group, decision,
+        reason, percent missing and the correlation with its counterpart.
+    """
+    table = pd.DataFrame.from_dict(
+        FEATURE_DECISIONS, orient="index", columns=["group", "decision", "reason"]
+    ).reindex([name for name in study if name in FEATURE_DECISIONS])
+    table["study_missing_pct"] = study[table.index].isna().mean().mul(100)
+    table["duplicates"] = pd.Series(REDUNDANT_WITH).reindex(table.index)
+    table["spearman_with_duplicate"] = [
+        study[name].corr(study[other], method="spearman")
+        if isinstance(other, str)
+        else np.nan
+        for name, other in table.duplicates.items()
+    ]
+    return table
