@@ -35,7 +35,7 @@ def test_exact_lags_and_symmetric_group() -> None:
 
 
 def test_prepared_data_respects_validation_contract() -> None:
-    """Validate clean outputs and fail on a deliberately missing target."""
+    """Accept the clean panel and reject invalid targets or duplicate directed keys."""
     from gravity_trade.preprocessing import validate_prepared
 
     rows = []
@@ -64,3 +64,7 @@ def test_prepared_data_respects_validation_contract() -> None:
     assert data.iso3_o.ne(data.iso3_d).all()
     with pytest.raises(ValueError, match="finite trade"):
         validate_prepared(data.assign(log_trade=float("nan")))
+    with pytest.raises(ValueError, match="log_trade must equal"):
+        validate_prepared(data.assign(log_trade=data.log_trade + 1))
+    with pytest.raises(ValueError, match="duplicate directed country-pair years"):
+        validate_prepared(pd.concat([data, data.iloc[[0]]], ignore_index=True))
