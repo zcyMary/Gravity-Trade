@@ -60,7 +60,8 @@ def reciprocal_trade(data: pd.DataFrame) -> pd.DataFrame:
     present, are averaged on the log scale before requiring both directions.
 
     Args:
-        data: Input observations in the format described above.
+        data: Prepared directed observations with pair_id, year, iso3_o,
+            iso3_d and log_trade.
 
     Returns:
         Pair-year log trade in both directions.
@@ -1269,7 +1270,6 @@ FEATURE_DECISIONS: dict[str, tuple[str, str, str]] = {
     "tradeflow_imf_o": ("trade", _DROP, "Leakage: same-year report of the target."),
     "tradeflow_imf_d": ("trade", _DROP, "Leakage: same-year report of the target."),
 }
-# Kept counterpart used to measure the redundancy of a dropped column.
 # Thresholds applied to every source column, measured on the study population.
 REDUNDANT_SPEARMAN = 0.9
 MAX_MISSING_PCT = 30.0
@@ -1309,7 +1309,7 @@ DEFINITIONAL_RULES = {
     "gdp_source_d": DEFINITION_METADATA,
     "fta_wto_raw": DEFINITION_SUPERSEDED,
 }
-
+# Kept counterpart used to measure the redundancy of a dropped column.
 COUNTERPARTS = {
     "distcap": "dist",
     "distw_harmonic": "dist",

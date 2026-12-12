@@ -195,10 +195,11 @@ def _scatter_panel(
         rasterized=True,
     )
     ax.plot([lo, hi], [lo, hi], "--", linewidth=1, color=COLORS[1])
+    correlation = observations.corr().iloc[0, 1]
     ax.set(
         xlabel=xlabel,
         ylabel=ylabel,
-        title=f"Pearson r = {observations.corr().iloc[0, 1]:.3f} · {len(observations):,} matched rows",
+        title=f"Pearson r = {correlation:.3f} · {len(observations):,} matched rows",
     )
 
 

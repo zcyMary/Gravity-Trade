@@ -12,7 +12,7 @@ def split_pairs(data: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Split directed observations by undirected pair, then check disjointness.
 
     Args:
-        data: Input observations in the format described above.
+        data: Prepared directed observations with a pair_id column.
 
     Returns:
         Training and holdout frames with disjoint undirected pair IDs.
