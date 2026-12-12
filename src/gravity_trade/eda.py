@@ -1358,6 +1358,21 @@ def _apply_rule(row: pd.Series) -> str:
     return PASSES
 
 
+def _screening_rules(study: pd.DataFrame, source_fields: pd.DataFrame) -> pd.DataFrame:
+    """Recalculate threshold statistics and apply the ordered feature rules."""
+    table = source_fields.copy()
+    table["missing_pct"] = study[table.index].isna().mean().mul(100)
+    table["counterpart"] = pd.Series(COUNTERPARTS).reindex(table.index)
+    table["spearman_counterpart"] = [
+        study[name].corr(study[other], method="spearman")
+        if isinstance(other, str) and other in study
+        else np.nan
+        for name, other in table.counterpart.items()
+    ]
+    table["rule"] = table.apply(_apply_rule, axis=1)
+    return table
+
+
 def feature_decisions(study: pd.DataFrame) -> pd.DataFrame:
     """Apply the selection rules to every source column and tabulate evidence.
 
@@ -1380,7 +1395,7 @@ def feature_decisions(study: pd.DataFrame) -> pd.DataFrame:
         FEATURE_DECISIONS, orient="index", columns=["group", "decision", "reason"]
     ).reindex([name for name in study if name in FEATURE_DECISIONS])
     target = np.log(study[TARGET])
-    table["missing_pct"] = study[table.index].isna().mean().mul(100)
+    table = _screening_rules(study, table)
     table["spearman_target"] = [
         np.nan
         if name in CATEGORICAL_CODES
@@ -1390,14 +1405,6 @@ def feature_decisions(study: pd.DataFrame) -> pd.DataFrame:
         else study[name].corr(target, method="spearman")
         for name in table.index
     ]
-    table["counterpart"] = pd.Series(COUNTERPARTS).reindex(table.index)
-    table["spearman_counterpart"] = [
-        study[name].corr(study[other], method="spearman")
-        if isinstance(other, str) and other in study
-        else np.nan
-        for name, other in table.counterpart.items()
-    ]
-    table["rule"] = table.apply(_apply_rule, axis=1)
     implied = np.where(table.rule.isin(list(RULES)), _DROP, "keep")
     stated = np.where(table.decision.eq(_DROP), _DROP, "keep")
     model = ~table.decision.isin([_KEY, _TARGET])
@@ -1406,6 +1413,65 @@ def feature_decisions(study: pd.DataFrame) -> pd.DataFrame:
         raise ValueError(f"Decisions differ from the rules for {list(mismatch)}")
     columns = ["group", "decision", "rule", "reason", "missing_pct"]
     return table[[*columns, "spearman_target", "counterpart", "spearman_counterpart"]]
+
+
+def _screening_summary(audit: pd.DataFrame, row_count: int) -> dict[str, str]:
+    """Format the screening counts and values nearest the selection thresholds."""
+    kept = audit.rule.eq(PASSES)
+    coverage = audit.rule.eq(COVERAGE)
+    redundancy = audit.rule.eq(REDUNDANT)
+    return {
+        "Study rows": f"{row_count:,}",
+        "Source fields retained": f"{kept.sum():,}",
+        f"Fields dropped for missingness (>{MAX_MISSING_PCT:g}%)": str(coverage.sum()),
+        f"Fields dropped for redundancy (absolute Spearman ≥ {REDUNDANT_SPEARMAN:g})": str(
+            redundancy.sum()
+        ),
+        "Highest missing share among retained fields": f"{audit.loc[kept, 'missing_pct'].max():.2f}%",
+        "Lowest missing share among fields dropped for missingness": f"{audit.loc[coverage, 'missing_pct'].min():.2f}%",
+        "Lowest absolute Spearman among fields dropped for redundancy": f"{audit.loc[redundancy, 'spearman_counterpart'].abs().min():.4f}",
+    }
+
+
+def compare_feature_screening(
+    full_audit: pd.DataFrame, full_row_count: int, training_study: pd.DataFrame
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Compare the full-sample screening audit with training-only decisions.
+
+    Args:
+        full_audit: Full study audit returned by feature_decisions.
+        full_row_count: Number of observations in the full study population.
+        training_study: Study observations belonging to training country pairs.
+
+    Returns:
+        A display-ready summary and a table of fields whose first rule changed.
+    """
+    training_audit = _screening_rules(training_study, full_audit)
+    rules = pd.DataFrame(
+        {
+            "Full-sample rule": full_audit.rule,
+            "Training-only rule": training_audit.rule,
+        }
+    )
+    changed_rules = rules.loc[full_audit.rule.ne(training_audit.rule)]
+    changed_decisions = full_audit.rule.eq(PASSES).ne(training_audit.rule.eq(PASSES))
+    comparison = pd.DataFrame(
+        {
+            "Full study sample": _screening_summary(full_audit, full_row_count),
+            "Training country pairs only": _screening_summary(
+                training_audit, len(training_study)
+            ),
+        }
+    )
+    comparison.loc["Fields with a changed keep/drop decision"] = [
+        "—",
+        str(changed_decisions.sum()),
+    ]
+    comparison.loc["Fields with a changed rule assignment"] = [
+        "—",
+        str(len(changed_rules)),
+    ]
+    return comparison, changed_rules
 
 
 def rule_summary(table: pd.DataFrame) -> pd.DataFrame:
