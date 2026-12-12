@@ -131,7 +131,7 @@ def feature_dictionary(data: pd.DataFrame) -> pd.DataFrame:
 
 
 def validate_prepared(data: pd.DataFrame) -> None:
-    """Validate positivity, years and canonical cross-border keys before saving.
+    """Validate trade amounts, log targets and unique cross-border keys before saving.
 
     Args:
         data: Input observations in the format described above.
@@ -143,11 +143,17 @@ def validate_prepared(data: pd.DataFrame) -> None:
         raise ValueError("Prepared data must have finite trade targets.")
     if not data.tradeflow_baci.gt(0).all() or not data.year.between(1996, 2020).all():
         raise ValueError("Invalid prepared trade amount or year.")
+    if not np.allclose(
+        data.log_trade, np.log(data.tradeflow_baci), rtol=1e-7, atol=1e-8
+    ):
+        raise ValueError("Prepared log_trade must equal log(tradeflow_baci).")
     if (
         data[["iso3_o", "iso3_d", "pair_id"]].isna().any().any()
         or data.iso3_o.eq(data.iso3_d).any()
     ):
         raise ValueError("Prepared observations must have cross-border identifiers.")
+    if data.duplicated(["iso3_o", "iso3_d", "year"]).any():
+        raise ValueError("Prepared data contain duplicate directed country-pair years.")
     origins, destinations = data.iso3_o, data.iso3_d
     forward = origins.lt(destinations)
     keys = (
