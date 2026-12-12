@@ -305,3 +305,23 @@ def test_binary_associations_contrast() -> None:
     table = binary_associations(frame, outcome, pd.Index(["flag"]))
     assert table.at["flag", "mean_1_minus_0"] == pytest.approx(4.0)
     assert table.at["flag", "missing"] == "1 | 9.00 | 9.00"
+
+
+def test_show_displays_saved_figure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pass the saved file to IPython's display."""
+    import IPython.display
+
+    from gravity_trade.plotting import show
+
+    (tmp_path / "figure.png").write_bytes(
+        bytes.fromhex(
+            "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+            "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082"
+        )
+    )
+    shown = []
+    monkeypatch.setattr(IPython.display, "display", shown.append)
+    show("figure.png", tmp_path)
+    assert len(shown) == 1 and shown[0].filename == str(tmp_path / "figure.png")

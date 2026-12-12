@@ -763,3 +763,18 @@ def association_heatmap(
     fig.colorbar(heat, ax=ax, label=color_label, shrink=0.8)
     fig.savefig(out / f"{name}.png", dpi=140)
     plt.close(fig)
+
+
+def show(name: str, out: Path) -> None:
+    """Display a saved figure inline in a Jupyter notebook.
+
+    Args:
+        name: File name of the figure, for example "target_distribution.png".
+        out: Directory the figure was saved to.
+
+    Returns:
+        None.
+    """
+    from IPython.display import Image, display
+
+    display(Image(filename=str(out / name)))
