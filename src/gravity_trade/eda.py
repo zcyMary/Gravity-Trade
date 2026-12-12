@@ -1325,15 +1325,53 @@ FEATURE_DECISIONS: dict[str, tuple[str, str, str]] = {
     "tradeflow_imf_d": ("trade", _DROP, "Leakage: same-year report of the target."),
 }
 # Kept counterpart used to measure the redundancy of a dropped column.
-REDUNDANT_WITH = {
+# Thresholds applied to every source column, measured on the study population.
+LEAKAGE_SPEARMAN = 0.9
+REDUNDANT_SPEARMAN = 0.9
+MAX_MISSING_PCT = 30.0
+
+LEAKAGE = "1 leakage"
+DEFINITION_FUTURE = "2 measured after the target year"
+DEFINITION_DETERMINED = "3 determined by kept columns"
+DEFINITION_METADATA = "4 not an attribute of the pair"
+DEFINITION_SUPERSEDED = "5 superseded version"
+COVERAGE = "6 low coverage"
+REDUNDANT = "7 redundant"
+PASSES = "passes all rules"
+RULES = {
+    LEAKAGE: f"|Spearman with the target| >= {LEAKAGE_SPEARMAN}",
+    DEFINITION_FUTURE: "Measured after every target year",
+    DEFINITION_DETERMINED: "An exact function of kept columns",
+    DEFINITION_METADATA: "Documents a source or a code, not the pair",
+    DEFINITION_SUPERSEDED: "Same variable before CEPII harmonised it",
+    COVERAGE: f"Missing in more than {MAX_MISSING_PCT:g}% of study rows",
+    REDUNDANT: f"|Spearman with a kept measure of the same quantity| >= "
+    f"{REDUNDANT_SPEARMAN}",
+}
+# Rules decided by definition rather than by a measured value.
+DEFINITIONAL_RULES = {
+    "scaled_sci_2021": DEFINITION_FUTURE,
+    "gdpcap_o": DEFINITION_DETERMINED,
+    "gdpcap_d": DEFINITION_DETERMINED,
+    "col_dep_ever": DEFINITION_DETERMINED,
+    "transition_legalchange": DEFINITION_DETERMINED,
+    "iso3num_o": DEFINITION_METADATA,
+    "iso3num_d": DEFINITION_METADATA,
+    "main_city_source_o": DEFINITION_METADATA,
+    "main_city_source_d": DEFINITION_METADATA,
+    "pop_source_o": DEFINITION_METADATA,
+    "pop_source_d": DEFINITION_METADATA,
+    "gdp_source_o": DEFINITION_METADATA,
+    "gdp_source_d": DEFINITION_METADATA,
+    "fta_wto_raw": DEFINITION_SUPERSEDED,
+}
+# The kept column that measures the same quantity. gdpcap is gdp / pop, both kept.
+COUNTERPARTS = {
     "distcap": "dist",
     "distw_harmonic": "dist",
     "distw_arithmetic": "dist",
     "distw_harmonic_jh": "dist",
     "distw_arithmetic_jh": "dist",
-    "iso3num_o": None,
-    "gdpcap_o": "gdp_o",
-    "gdpcap_d": "gdp_d",
     "gdp_ppp_o": "gdp_o",
     "gdp_ppp_d": "gdp_d",
     "gdpcap_ppp_o": "gdpcap_o",
@@ -1342,38 +1380,135 @@ REDUNDANT_WITH = {
     "pop_pwt_d": "pop_d",
     "gdp_ppp_pwt_o": "gdp_o",
     "gdp_ppp_pwt_d": "gdp_d",
-    "fta_wto_raw": "fta_wto",
-    "tradeflow_comtrade_o": TARGET,
-    "tradeflow_comtrade_d": TARGET,
-    "manuf_tradeflow_baci": TARGET,
-    "tradeflow_imf_o": TARGET,
-    "tradeflow_imf_d": TARGET,
 }
 
 
-def feature_decisions(study: pd.DataFrame) -> pd.DataFrame:
-    """Tabulate the modelling decision for every source column with evidence.
+def _apply_rule(row: pd.Series) -> str:
+    """Return the first selection rule that a source column fails."""
+    if row.decision in (_KEY, _TARGET):
+        return row.decision
+    if abs(row.spearman_target) >= LEAKAGE_SPEARMAN:
+        return LEAKAGE
+    if row.name in DEFINITIONAL_RULES:
+        return DEFINITIONAL_RULES[row.name]
+    if row.missing_pct > MAX_MISSING_PCT:
+        return COVERAGE
+    if abs(row.spearman_counterpart) >= REDUNDANT_SPEARMAN:
+        return REDUNDANT
+    return PASSES
 
-    Evidence is measured on the study population: the share missing, and for
-    columns dropped as redundant or leaking, the Spearman correlation with the
-    kept column or target they duplicate.
+
+def feature_decisions(study: pd.DataFrame) -> pd.DataFrame:
+    """Apply the selection rules to every source column and tabulate evidence.
+
+    Rules are checked in order: leakage, the definitional rules, coverage and
+    redundancy. The first rule a column fails is reported. Spearman with the
+    target uses log exports and skips category codes.
 
     Args:
         study: Rows returned by study_population.
 
     Returns:
         One row per source column, in source order, with its group, decision,
-        reason, percent missing and the correlation with its counterpart.
+        rule, reason, percent missing, Spearman with the target and Spearman
+        with the kept column measuring the same quantity.
+
+    Raises:
+        ValueError: If a decision differs from the one the rules imply.
     """
     table = pd.DataFrame.from_dict(
         FEATURE_DECISIONS, orient="index", columns=["group", "decision", "reason"]
     ).reindex([name for name in study if name in FEATURE_DECISIONS])
-    table["study_missing_pct"] = study[table.index].isna().mean().mul(100)
-    table["duplicates"] = pd.Series(REDUNDANT_WITH).reindex(table.index)
-    table["spearman_with_duplicate"] = [
-        study[name].corr(study[other], method="spearman")
-        if isinstance(other, str)
-        else np.nan
-        for name, other in table.duplicates.items()
+    target = np.log(study[TARGET])
+    table["missing_pct"] = study[table.index].isna().mean().mul(100)
+    table["spearman_target"] = [
+        np.nan
+        if name in CATEGORICAL_CODES
+        or table.at[name, "decision"] in (_KEY, _TARGET)
+        or not pd.api.types.is_numeric_dtype(study[name])
+        or study[name].nunique() < 2
+        else study[name].corr(target, method="spearman")
+        for name in table.index
     ]
-    return table
+    table["counterpart"] = pd.Series(COUNTERPARTS).reindex(table.index)
+    table["spearman_counterpart"] = [
+        study[name].corr(study[other], method="spearman")
+        if isinstance(other, str) and other in study
+        else np.nan
+        for name, other in table.counterpart.items()
+    ]
+    table["rule"] = table.apply(_apply_rule, axis=1)
+    implied = np.where(table.rule.isin(list(RULES)), _DROP, "keep")
+    stated = np.where(table.decision.eq(_DROP), _DROP, "keep")
+    model = ~table.decision.isin([_KEY, _TARGET])
+    mismatch = table.index[model & (implied != stated)]
+    if len(mismatch):
+        raise ValueError(f"Decisions differ from the rules for {list(mismatch)}")
+    columns = ["group", "decision", "rule", "reason", "missing_pct"]
+    return table[[*columns, "spearman_target", "counterpart", "spearman_counterpart"]]
+
+
+def rule_summary(table: pd.DataFrame) -> pd.DataFrame:
+    """Count the columns each rule drops and state the rule.
+
+    Args:
+        table: Output of feature_decisions.
+
+    Returns:
+        One row per rule with its definition, column count and columns.
+    """
+    dropped = table[table.rule.isin(list(RULES))]
+    grouped = dropped.groupby("rule")
+    return pd.DataFrame(
+        {
+            "definition": pd.Series(RULES),
+            "columns": grouped.size(),
+            "names": grouped.apply(lambda part: ", ".join(part.index)),
+        }
+    ).fillna({"columns": 0, "names": ""})
+
+
+def threshold_margins(study: pd.DataFrame, table: pd.DataFrame) -> pd.DataFrame:
+    """Compare each threshold with the kept and dropped columns either side of it.
+
+    A threshold is well placed when every kept column lies on one side and
+    every column it drops lies on the other, with a clear gap.
+
+    Args:
+        study: Rows returned by study_population.
+        table: Output of feature_decisions.
+
+    Returns:
+        For leakage, coverage and redundancy: the largest value among kept
+        predictors, the threshold and the smallest value among the columns the
+        rule drops.
+    """
+    kept = table[table.decision.isin([_KEEP, _TRANSFORM])]
+    numeric = [
+        name
+        for name in kept.index
+        if name not in CATEGORICAL_CODES and pd.api.types.is_numeric_dtype(study[name])
+    ]
+    pairs = study[numeric].corr(method="spearman").abs().to_numpy(copy=True)
+    np.fill_diagonal(pairs, np.nan)
+    by_rule = table.groupby("rule")
+    return pd.DataFrame(
+        {
+            "largest among kept": [
+                kept.spearman_target.abs().max(),
+                kept.missing_pct.max(),
+                np.nanmax(pairs),
+            ],
+            "threshold": [LEAKAGE_SPEARMAN, MAX_MISSING_PCT, REDUNDANT_SPEARMAN],
+            "smallest among dropped": [
+                by_rule.get_group(LEAKAGE).spearman_target.abs().min(),
+                by_rule.get_group(COVERAGE).missing_pct.min(),
+                by_rule.get_group(REDUNDANT).spearman_counterpart.abs().min(),
+            ],
+        },
+        index=[
+            "|Spearman with target|",
+            "Missing % of study rows",
+            "|Spearman| between two columns",
+        ],
+    )

@@ -253,7 +253,7 @@ def test_panel_dimensions_treat_directions_as_distinct_pairs() -> None:
 def test_feature_decisions_match_loaded_columns() -> None:
     """Keep exactly the source columns that the modelling loader reads."""
     from gravity_trade.data import COLUMNS
-    from gravity_trade.eda import FEATURE_DECISIONS, REDUNDANT_WITH
+    from gravity_trade.eda import COUNTERPARTS, DEFINITIONAL_RULES, FEATURE_DECISIONS
 
     used = {
         name
@@ -262,7 +262,7 @@ def test_feature_decisions_match_loaded_columns() -> None:
     }
     dropped_by_design = {"gdpcap_o", "gdpcap_d"}
     assert used == set(COLUMNS) - dropped_by_design
-    assert set(REDUNDANT_WITH) <= set(FEATURE_DECISIONS)
+    assert set(COUNTERPARTS) | set(DEFINITIONAL_RULES) <= set(FEATURE_DECISIONS)
 
 
 def test_column_roles_partition_columns() -> None:
@@ -357,3 +357,43 @@ def test_concept_associations_cover_every_version(tmp_path) -> None:
     decisions = pd.Series({name: FEATURE_DECISIONS[name][1] for name in columns})
     plotting.concept_heatmaps(matrices, decisions, tmp_path)
     assert (tmp_path / "concept_associations.png").exists()
+
+
+def test_feature_decisions_follow_the_thresholds() -> None:
+    """Report the first rule each column fails and reject inconsistent decisions."""
+    from gravity_trade.eda import (
+        COVERAGE,
+        DEFINITION_FUTURE,
+        LEAKAGE,
+        PASSES,
+        REDUNDANT,
+        feature_decisions,
+    )
+
+    rng = np.random.default_rng(0)
+    n = 400
+    trade = np.exp(rng.normal(size=n))
+    dist = np.exp(rng.normal(size=n))
+    study = pd.DataFrame(
+        {
+            "tradeflow_baci": trade,
+            "tradeflow_imf_o": trade * np.exp(rng.normal(scale=0.05, size=n)),
+            "dist": dist,
+            "distcap": dist * 1.01,
+            "entry_cost_o": np.where(np.arange(n) < n // 2, np.nan, dist),
+            "scaled_sci_2021": rng.normal(size=n),
+            "contig": rng.integers(0, 2, n),
+        }
+    )
+
+    rules = feature_decisions(study).rule
+
+    assert rules["tradeflow_imf_o"] == LEAKAGE
+    assert rules["distcap"] == REDUNDANT
+    assert rules["entry_cost_o"] == COVERAGE
+    assert rules["scaled_sci_2021"] == DEFINITION_FUTURE
+    assert rules["dist"] == rules["contig"] == PASSES
+    study["contig"] = study.dist
+    study["dist"] = trade
+    with pytest.raises(ValueError, match="dist"):
+        feature_decisions(study)
