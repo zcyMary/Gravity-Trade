@@ -8,11 +8,7 @@ import pandas as pd
 from pandas.api.types import is_numeric_dtype
 
 from gravity_trade.data import (
-    BUSINESS_COLUMNS,
-    COLUMNS,
     DISTANCE_COLUMNS,
-    EDA_COLUMNS,
-    GEOGRAPHY,
     MIRROR_COLUMNS,
     RELEASE,
     SIDES,
@@ -21,12 +17,6 @@ from gravity_trade.feature_metadata import FEATURE_METADATA
 from gravity_trade.paths import RAW
 from gravity_trade.preprocessing import FEATURES, lagged_links
 
-MISSING_THRESHOLD = 90.0
-BINARY = (
-    *GEOGRAPHY,
-    "fta_wto",
-    *(f"{indicator}_{side}" for side in SIDES for indicator in ("gatt", "wto", "eu")),
-)
 CORRELATION_FEATURES = [
     "log_gdp_o_lag",
     "log_pop_o_lag",
@@ -63,26 +53,6 @@ def active_links(raw: pd.DataFrame) -> pd.DataFrame:
     ]
 
 
-def coverage_by_year(raw: pd.DataFrame) -> pd.DataFrame:
-    """Return raw percent missing by year among active cross-border links.
-
-    Args:
-        raw: Raw CEPII country-pair-year records.
-
-    Returns:
-        Missingness percentages with variables in rows and trade years in columns.
-    """
-    cols = [
-        "tradeflow_baci",
-        "gdp_o",
-        "diplo_disagreement",
-        "comrelig",
-        *BUSINESS_COLUMNS,
-    ]
-    active = active_links(raw)
-    return active[cols].isna().groupby(active.year).mean().mul(100).T
-
-
 def reciprocal_trade(data: pd.DataFrame) -> pd.DataFrame:
     """Return one pair-year with both trade directions observed per row.
 
@@ -116,32 +86,6 @@ def mirror_trade(raw: pd.DataFrame) -> pd.DataFrame:
     """
     trades = active_links(raw)[["tradeflow_baci", *MIRROR_COLUMNS]]
     return np.log(trades.where(trades.gt(0))).dropna(subset=["tradeflow_baci"])
-
-
-def category_effects(data: pd.DataFrame) -> pd.DataFrame:
-    """Summarize observed log-trade contrasts and their sample sizes by group.
-
-    Args:
-        data: Input observations in the format described above.
-
-    Returns:
-        Binary contrasts sorted from lowest to highest.
-    """
-    binary = []
-    for name in (feature for feature in BINARY if feature in data):
-        if not data[name].dropna().isin([0, 1]).all():
-            continue
-        groups = data.groupby(name).log_trade.agg(["size", "mean"])
-        if len(groups) == 2:
-            binary.append(
-                {
-                    "feature": name,
-                    "contrast": groups.at[1, "mean"] - groups.at[0, "mean"],
-                    "n_yes": groups.at[1, "size"],
-                    "n_no": groups.at[0, "size"],
-                }
-            )
-    return pd.DataFrame(binary).sort_values("contrast")
 
 
 def conditioned_distance(train: pd.DataFrame) -> pd.DataFrame:
@@ -202,20 +146,6 @@ def annual_composition(data: pd.DataFrame) -> pd.DataFrame:
     annual["first_observed_rows"] = data.loc[new].groupby("year").size()
     annual["first_observed_rows"] = annual.first_observed_rows.fillna(0).astype(int)
     return annual
-
-
-def feature_outliers(data: pd.DataFrame) -> pd.DataFrame:
-    """Summarize the observed tails of the numeric gravity features.
-
-    Args:
-        data: Cleaned observations with logged lagged size and distance features.
-
-    Returns:
-        Nonmissing counts, extrema, and selected quantiles for each feature.
-    """
-    features = CORRELATION_FEATURES[:5]
-    summary = data[features].describe(percentiles=[0.01, 0.25, 0.5, 0.75, 0.99]).T
-    return summary[["count", "min", "1%", "25%", "50%", "75%", "99%", "max"]]
 
 
 def gdp_coverage_loss(raw: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -348,46 +278,6 @@ def panel_dimensions(raw: pd.DataFrame, data: pd.DataFrame) -> pd.DataFrame:
     )
 
 
-def missing_screen(
-    raw_dir: Path = RAW,
-    years: tuple[int, int] = (1995, 2020),
-    threshold: float = MISSING_THRESHOLD,
-) -> pd.DataFrame:
-    """Screen every source column by its share of empty cells.
-
-    The archive is read in chunks of rows and only empty-cell counts are kept,
-    so the full file is never held in memory. A cell is missing only when it
-    is empty; zero is a recorded value.
-
-    Args:
-        raw_dir: Directory that holds the pinned CEPII archive.
-        years: Inclusive first and last years of the rows to screen.
-        threshold: Percentage of empty cells above which a column is dropped.
-
-    Returns:
-        One row per source column in file order with its empty cells, their
-        percentage, whether it exceeds threshold, and how load_data uses it.
-    """
-    empty = pd.Series(0, index=source_columns(raw_dir))
-    rows = 0
-    with ZipFile(raw_dir / RELEASE) as zipped, zipped.open("Gravity_V202211.csv") as f:
-        for chunk in pd.read_csv(f, chunksize=200_000, low_memory=False):
-            chunk = chunk.loc[chunk.year.between(*years)]
-            empty += chunk.isna().sum()
-            rows += len(chunk)
-    table = pd.DataFrame({"empty": empty, "missing_pct": 100 * empty / rows})
-    table["over_threshold"] = table.missing_pct.gt(threshold)
-    table["loaded_for"] = [
-        "modelling"
-        if name in COLUMNS
-        else "EDA only"
-        if name in EDA_COLUMNS
-        else "not read"
-        for name in table.index
-    ]
-    return table
-
-
 def _kind(values: pd.Series) -> str:
     """Classify a column as text, binary or numeric.
 
@@ -422,63 +312,143 @@ def column_overview(raw: pd.DataFrame) -> pd.DataFrame:
     )
 
 
-def distance_measures(raw: pd.DataFrame, data: pd.DataFrame) -> pd.DataFrame:
-    """Compare alternative CEPII distances with dist on the modelling sample.
+def _sides(*names: str) -> dict[str, list[str]]:
+    """Return exporter and importer versions of side-specific columns."""
+    return {
+        side: [f"{name}_{suffix}" for name in names]
+        for side, suffix in (("Exporter", "o"), ("Importer", "d"))
+    }
 
-    Raw distances are matched to prepared rows by exporter, importer and year
-    among existing economies, where each key occurs once.
+
+_SIZE = _sides(
+    "gdp", "gdpcap", "gdp_ppp", "gdpcap_ppp", "gdp_ppp_pwt", "pop", "pop_pwt"
+)
+_START_UP = _sides("entry_cost", "entry_proc", "entry_time", "entry_tp")
+_CODES = _sides("country_id", "iso3", "iso3num")
+_MEMBERSHIP = _sides("gatt", "wto")
+
+# Concepts that CEPII records in more than one column. Numeric concepts are
+# compared with Spearman correlation, categorical ones with Cramér's V.
+CONTINUOUS_CONCEPTS = {
+    "Distance": ["dist", "distcap", *DISTANCE_COLUMNS[1:]],
+    "Exporter size": _SIZE["Exporter"],
+    "Importer size": _SIZE["Importer"],
+    "Exporter start-up costs": _START_UP["Exporter"],
+    "Importer start-up costs": _START_UP["Importer"],
+}
+CONCEPT_GROUPS = {
+    "Exporter country codes": _CODES["Exporter"],
+    "Importer country codes": _CODES["Importer"],
+    "Colonial ties": [
+        "heg_o",
+        "heg_d",
+        "col_dep",
+        "col_dep_ever",
+        "col45",
+        "comcol",
+        "col_dep_end_year",
+        "col_dep_end_conflict",
+        "empire",
+    ],
+    "Shared polity": ["sibling_ever", "sibling", "sever_year", "sib_conflict"],
+    "Common legal origin": [
+        "comleg_posttrans",
+        "comleg_pretrans",
+        "transition_legalchange",
+    ],
+    "Exporter legal origin": ["legal_new_o", "legal_old_o"],
+    "Importer legal origin": ["legal_new_d", "legal_old_d"],
+    "Trade agreements": ["fta_wto", "fta_wto_raw", "rta_type", "rta_coverage"],
+    "Common language": ["comlang_off", "comlang_ethno"],
+    "Exporter GATT/WTO membership": _MEMBERSHIP["Exporter"],
+    "Importer GATT/WTO membership": _MEMBERSHIP["Importer"],
+}
+# Other reports of the target flow, shown against it in the mirror-trade figure.
+TARGET_VERSIONS = [*MIRROR_COLUMNS, "manuf_tradeflow_baci"]
+# Source columns that share no concept with another column.
+UNGROUPED = [
+    "year",
+    "contig",
+    "comrelig",
+    "diplo_disagreement",
+    "scaled_sci_2021",
+    *(
+        f"{name}_{side}"
+        for name in (
+            "gmt_offset_2020",
+            "country_exists",
+            "gdp_source",
+            "pop_source",
+            "main_city_source",
+            "eu",
+        )
+        for side in SIDES
+    ),
+]
+
+
+def concept_associations(
+    study: pd.DataFrame,
+) -> tuple[dict[str, pd.DataFrame], pd.DataFrame]:
+    """Compare the versions of each concept on the study population.
+
+    Continuous concepts use Spearman rank correlation. Categorical concepts
+    treat every column as a category and use bias-corrected Cramér's V, which
+    applies to binary flags and arbitrary codes alike; for a binary pair it
+    equals the absolute correlation.
 
     Args:
-        raw: Raw CEPII records loaded with the EDA columns.
-        data: Prepared observations returned by clean.
+        study: Rows returned by study_population.
 
     Returns:
-        For each alternative, the correlation of its log with log dist and the
-        percentage of prepared rows where it is missing, sorted by correlation.
+        Association matrices keyed by concept, each with its measure in
+        attrs["measure"], and one row per column with its decision, its
+        strongest association with another kept column of the concept, its
+        association with log exports (Spearman or correlation ratio) and its
+        percent missing.
     """
-    keys = ["iso3_o", "iso3_d", "year"]
-    existing = raw.loc[
-        raw.country_exists_o.eq(1) & raw.country_exists_d.eq(1),
-        [*keys, "dist", *DISTANCE_COLUMNS],
-    ]
-    rows = data[keys].merge(existing, on=keys, how="left", validate="one_to_one")
-    distances = rows[["dist", *DISTANCE_COLUMNS]]
-    logs = np.log(distances.where(distances.gt(0)))
-    return pd.DataFrame(
-        {
-            "correlation": logs[DISTANCE_COLUMNS].corrwith(logs.dist),
-            "missing_pct": 100 * rows[DISTANCE_COLUMNS].isna().mean(),
-        }
-    ).sort_values("correlation", ascending=False)
-
-
-def duplicate_counts(raw: pd.DataFrame, data: pd.DataFrame) -> pd.Series:
-    """Count repeated rows and keys before and after cleaning.
-
-    CEPII keys raw rows by country ID, which separates territorial versions
-    that share one ISO3 code. The prepared data must hold one row per
-    exporter, importer and year.
-
-    Args:
-        raw: Raw CEPII country-pair-year records.
-        data: Prepared observations returned by clean.
-
-    Returns:
-        Counts of identical raw rows, repeated raw country-ID and ISO3
-        pair-years, and repeated prepared ISO3 pair-years.
-    """
-    keys = ["iso3_o", "iso3_d", "year"]
-    return pd.Series(
-        {
-            "Identical raw rows": raw.duplicated().sum(),
-            "Repeated raw country-ID pair-years": raw.duplicated(
-                ["country_id_o", "country_id_d", "year"]
-            ).sum(),
-            "Repeated raw ISO3 pair-years": raw.duplicated(keys).sum(),
-            "Repeated prepared ISO3 pair-years": data.duplicated(keys).sum(),
-        },
-        name="rows",
-    ).astype(int)
+    target = np.log(study[TARGET].to_numpy(dtype=float))
+    matrices, rows = {}, []
+    for group, names in CONTINUOUS_CONCEPTS.items():
+        matrix = study[names].corr(method="spearman")
+        matrix.attrs["measure"] = "Spearman"
+        matrices[group] = matrix
+    columns = [name for group in CONCEPT_GROUPS.values() for name in group]
+    codes = {name: pd.factorize(study[name].astype("string"))[0] for name in columns}
+    for group, names in CONCEPT_GROUPS.items():
+        matrix = pd.DataFrame(
+            [
+                [1.0 if a == b else _cramers_v(codes[a], codes[b]) for b in names]
+                for a in names
+            ],
+            index=names,
+            columns=names,
+        )
+        matrix.attrs["measure"] = "Cramér's V"
+        matrices[group] = matrix
+    log_trade = pd.Series(target, index=study.index)
+    for group, matrix in matrices.items():
+        names = list(matrix.columns)
+        kept = [name for name in names if FEATURE_DECISIONS[name][1] != _DROP]
+        continuous = group in CONTINUOUS_CONCEPTS
+        for name in names:
+            others = matrix.loc[name, [k for k in kept if k != name]]
+            rows.append(
+                {
+                    "concept": group,
+                    "column": name,
+                    "measure": matrix.attrs["measure"],
+                    "decision": FEATURE_DECISIONS[name][1],
+                    "max_with_kept": others.max() if len(others) else np.nan,
+                    "log_trade_assoc": (
+                        study[name].corr(log_trade, method="spearman")
+                        if continuous
+                        else _correlation_ratio(codes[name], target)
+                    ),
+                    "missing_pct": 100 * study[name].isna().mean(),
+                }
+            )
+    return matrices, pd.DataFrame(rows).set_index(["concept", "column"])
 
 
 def duplicate_comparison(raw: pd.DataFrame, data: pd.DataFrame) -> pd.DataFrame:
@@ -668,34 +638,6 @@ def binary_summary(frame: pd.DataFrame, columns: pd.Index) -> pd.DataFrame:
             "missing": missing,
             "other": len(values) - zero - one - missing,
             "1_pct_of_all": 100 * one / len(values),
-        }
-    return pd.DataFrame.from_dict(rows, orient="index")
-
-
-def frequency_summary(
-    frame: pd.DataFrame, columns: pd.Index, top: int = 8
-) -> pd.DataFrame:
-    """List the most frequent levels of categorical and discrete columns.
-
-    Args:
-        frame: Observations holding the columns.
-        columns: Categorical or discrete columns.
-        top: Number of levels to show per column.
-
-    Returns:
-        One row per column with distinct levels, gaps, the top levels with
-        their row counts, and the rows in all remaining levels.
-    """
-    rows = {}
-    for name in columns:
-        counts = frame[name].value_counts(dropna=True)
-        rows[name] = {
-            "distinct_observed": len(counts),
-            "missing": frame[name].isna().sum(),
-            "top_levels (rows)": " | ".join(
-                f"{value}: {count:,}" for value, count in counts.head(top).items()
-            ),
-            "other_observed_rows": counts.iloc[top:].sum(),
         }
     return pd.DataFrame.from_dict(rows, orient="index")
 
@@ -1144,8 +1086,16 @@ FEATURE_DECISIONS: dict[str, tuple[str, str, str]] = {
     "distcap": ("geography", _DROP, "Redundant with dist."),
     "distw_harmonic": ("geography", _DROP, "Redundant with dist."),
     "distw_arithmetic": ("geography", _DROP, "Redundant with dist."),
-    "distw_harmonic_jh": ("geography", _DROP, "Redundant with dist; low coverage."),
-    "distw_arithmetic_jh": ("geography", _DROP, "Redundant with dist; low coverage."),
+    "distw_harmonic_jh": (
+        "geography",
+        _DROP,
+        "Redundant with dist; structurally missing from 2013 onward.",
+    ),
+    "distw_arithmetic_jh": (
+        "geography",
+        _DROP,
+        "Redundant with dist; structurally missing from 2013 onward.",
+    ),
     "main_city_source_o": (
         "metadata",
         _DROP,
@@ -1163,11 +1113,23 @@ FEATURE_DECISIONS: dict[str, tuple[str, str, str]] = {
     "comlang_ethno": ("culture", _KEEP, "Common spoken language."),
     "comcol": ("history", _KEEP, "Common coloniser."),
     "col45": ("history", _KEEP, "Colonial link after 1945."),
-    "legal_old_o": ("institutions", _DROP, "Superseded by legal_new_o."),
-    "legal_old_d": ("institutions", _DROP, "Superseded by legal_new_d."),
+    "legal_old_o": (
+        "institutions",
+        _KEEP,
+        "Legal origin before transition; marks former socialist law.",
+    ),
+    "legal_old_d": (
+        "institutions",
+        _KEEP,
+        "Legal origin before transition; marks former socialist law.",
+    ),
     "legal_new_o": ("institutions", _KEEP, "Legal origin, as a category."),
     "legal_new_d": ("institutions", _KEEP, "Legal origin, as a category."),
-    "comleg_pretrans": ("institutions", _DROP, "Redundant with comleg_posttrans."),
+    "comleg_pretrans": (
+        "institutions",
+        _KEEP,
+        "Common legal origin before transition; V = 0.77 with posttrans.",
+    ),
     "comleg_posttrans": ("institutions", _KEEP, "Common legal origin today."),
     "transition_legalchange": (
         "institutions",
@@ -1175,17 +1137,41 @@ FEATURE_DECISIONS: dict[str, tuple[str, str, str]] = {
         "Derivable from the two legal flags.",
     ),
     "comrelig": ("culture", _KEEP, "Religious proximity index."),
-    "heg_o": ("history", _DROP, "Rare flag (<0.4% ones) covered by col_dep_ever."),
-    "heg_d": ("history", _DROP, "Rare flag (<0.4% ones) covered by col_dep_ever."),
-    "col_dep_ever": ("history", _KEEP, "Any past colonial dependency."),
-    "col_dep": ("history", _DROP, "Rare current flag covered by col_dep_ever."),
-    "col_dep_end_year": ("history", _DROP, "Over 98% missing."),
-    "col_dep_end_conflict": ("history", _DROP, "Over 98% missing."),
-    "empire": ("history", _DROP, "Over 98% missing."),
+    "heg_o": ("history", _KEEP, "Exporter was the coloniser: direction of the tie."),
+    "heg_d": ("history", _KEEP, "Importer was the coloniser: direction of the tie."),
+    "col_dep_ever": (
+        "history",
+        _DROP,
+        "Equals heg_o + heg_d; collinear with the kept pair.",
+    ),
+    "col_dep": ("history", _KEEP, "Dependency still in force."),
+    "col_dep_end_year": (
+        "history",
+        _DROP,
+        "Structurally missing: defined only for colonial pairs.",
+    ),
+    "col_dep_end_conflict": (
+        "history",
+        _DROP,
+        "Structurally missing: defined only for colonial pairs.",
+    ),
+    "empire": (
+        "history",
+        _DROP,
+        "Structurally missing: defined only for territories of one empire.",
+    ),
     "sibling_ever": ("history", _KEEP, "Shared past polity."),
-    "sibling": ("history", _DROP, "Current subset of sibling_ever."),
-    "sever_year": ("history", _DROP, "Mostly missing; defined only for siblings."),
-    "sib_conflict": ("history", _DROP, "Mostly missing; defined only for siblings."),
+    "sibling": ("history", _KEEP, "Still part of the same polity."),
+    "sever_year": (
+        "history",
+        _DROP,
+        "Structurally missing: defined only for pairs that were one country.",
+    ),
+    "sib_conflict": (
+        "history",
+        _DROP,
+        "Structurally missing: defined only for pairs that were one country.",
+    ),
     "pop_o": ("size", _TRANSFORM, "Lagged one year and logged."),
     "pop_d": ("size", _TRANSFORM, "Lagged one year and logged."),
     "gdp_o": ("size", _TRANSFORM, "Core gravity mass; lagged one year and logged."),
@@ -1220,16 +1206,56 @@ FEATURE_DECISIONS: dict[str, tuple[str, str, str]] = {
     "eu_d": ("policy", _KEEP, "EU membership."),
     "fta_wto": ("policy", _KEEP, "Trade agreement in force."),
     "fta_wto_raw": ("policy", _DROP, "Unharmonised version of fta_wto."),
-    "rta_coverage": ("policy", _DROP, "Over 90% missing; fta_wto covers agreements."),
-    "rta_type": ("policy", _DROP, "Over 90% missing; fta_wto covers agreements."),
-    "entry_cost_o": ("business", _DROP, "About half missing; short year coverage."),
-    "entry_cost_d": ("business", _DROP, "About half missing; short year coverage."),
-    "entry_proc_o": ("business", _DROP, "About half missing; short year coverage."),
-    "entry_proc_d": ("business", _DROP, "About half missing; short year coverage."),
-    "entry_time_o": ("business", _DROP, "About half missing; short year coverage."),
-    "entry_time_d": ("business", _DROP, "About half missing; short year coverage."),
-    "entry_tp_o": ("business", _DROP, "About half missing; short year coverage."),
-    "entry_tp_d": ("business", _DROP, "About half missing; short year coverage."),
+    "rta_coverage": (
+        "policy",
+        _DROP,
+        "Structurally missing: defined only for pairs with an agreement.",
+    ),
+    "rta_type": (
+        "policy",
+        _DROP,
+        "Structurally missing: defined only for pairs with an agreement.",
+    ),
+    "entry_cost_o": (
+        "business",
+        _DROP,
+        "Structurally missing: not published before 2003 or in 2020.",
+    ),
+    "entry_cost_d": (
+        "business",
+        _DROP,
+        "Structurally missing: not published before 2003 or in 2020.",
+    ),
+    "entry_proc_o": (
+        "business",
+        _DROP,
+        "Structurally missing: not published before 2003 or in 2020.",
+    ),
+    "entry_proc_d": (
+        "business",
+        _DROP,
+        "Structurally missing: not published before 2003 or in 2020.",
+    ),
+    "entry_time_o": (
+        "business",
+        _DROP,
+        "Structurally missing: not published before 2003 or in 2020.",
+    ),
+    "entry_time_d": (
+        "business",
+        _DROP,
+        "Structurally missing: not published before 2003 or in 2020.",
+    ),
+    "entry_tp_o": (
+        "business",
+        _DROP,
+        "Structurally missing: not published before 2003 or in 2020.",
+    ),
+    "entry_tp_d": (
+        "business",
+        _DROP,
+        "Structurally missing: not published before 2003 or in 2020.",
+    ),
     "tradeflow_comtrade_o": (
         "trade",
         _DROP,
@@ -1246,15 +1272,52 @@ FEATURE_DECISIONS: dict[str, tuple[str, str, str]] = {
     "tradeflow_imf_d": ("trade", _DROP, "Leakage: same-year report of the target."),
 }
 # Kept counterpart used to measure the redundancy of a dropped column.
-REDUNDANT_WITH = {
+# Thresholds applied to every source column, measured on the study population.
+REDUNDANT_SPEARMAN = 0.9
+MAX_MISSING_PCT = 30.0
+
+LEAKAGE = "1 leakage"
+DEFINITION_FUTURE = "2 measured after the target year"
+DEFINITION_DETERMINED = "3 determined by kept columns"
+DEFINITION_METADATA = "4 not an attribute of the pair"
+DEFINITION_SUPERSEDED = "5 superseded version"
+COVERAGE = "6 low coverage"
+REDUNDANT = "7 redundant"
+PASSES = "passes all rules"
+RULES = {
+    LEAKAGE: "Another report of the target flow",
+    DEFINITION_FUTURE: "Measured after every target year",
+    DEFINITION_DETERMINED: "An exact function of kept columns",
+    DEFINITION_METADATA: "Documents a source or a code, not the pair",
+    DEFINITION_SUPERSEDED: "Same variable before CEPII harmonised it",
+    COVERAGE: f"Missing in more than {MAX_MISSING_PCT:g}% of study rows",
+    REDUNDANT: f"|Spearman with a kept measure of the same quantity| >= "
+    f"{REDUNDANT_SPEARMAN}",
+}
+# Rules decided by definition rather than by a measured value.
+DEFINITIONAL_RULES = {
+    "scaled_sci_2021": DEFINITION_FUTURE,
+    "gdpcap_o": DEFINITION_DETERMINED,
+    "gdpcap_d": DEFINITION_DETERMINED,
+    "col_dep_ever": DEFINITION_DETERMINED,
+    "transition_legalchange": DEFINITION_DETERMINED,
+    "iso3num_o": DEFINITION_METADATA,
+    "iso3num_d": DEFINITION_METADATA,
+    "main_city_source_o": DEFINITION_METADATA,
+    "main_city_source_d": DEFINITION_METADATA,
+    "pop_source_o": DEFINITION_METADATA,
+    "pop_source_d": DEFINITION_METADATA,
+    "gdp_source_o": DEFINITION_METADATA,
+    "gdp_source_d": DEFINITION_METADATA,
+    "fta_wto_raw": DEFINITION_SUPERSEDED,
+}
+# The kept column that measures the same quantity. gdpcap is gdp / pop, both kept.
+COUNTERPARTS = {
     "distcap": "dist",
     "distw_harmonic": "dist",
     "distw_arithmetic": "dist",
     "distw_harmonic_jh": "dist",
     "distw_arithmetic_jh": "dist",
-    "iso3num_o": None,
-    "gdpcap_o": "gdp_o",
-    "gdpcap_d": "gdp_d",
     "gdp_ppp_o": "gdp_o",
     "gdp_ppp_d": "gdp_d",
     "gdpcap_ppp_o": "gdpcap_o",
@@ -1263,41 +1326,131 @@ REDUNDANT_WITH = {
     "pop_pwt_d": "pop_d",
     "gdp_ppp_pwt_o": "gdp_o",
     "gdp_ppp_pwt_d": "gdp_d",
-    "comleg_pretrans": "comleg_posttrans",
-    "sibling": "sibling_ever",
-    "col_dep": "col_dep_ever",
-    "fta_wto_raw": "fta_wto",
-    "tradeflow_comtrade_o": TARGET,
-    "tradeflow_comtrade_d": TARGET,
-    "manuf_tradeflow_baci": TARGET,
-    "tradeflow_imf_o": TARGET,
-    "tradeflow_imf_d": TARGET,
 }
 
 
-def feature_decisions(study: pd.DataFrame) -> pd.DataFrame:
-    """Tabulate the modelling decision for every source column with evidence.
+def _apply_rule(row: pd.Series) -> str:
+    """Return the first selection rule that a source column fails."""
+    if row.decision in (_KEY, _TARGET):
+        return row.decision
+    if row.name in TARGET_VERSIONS:
+        return LEAKAGE
+    if row.name in DEFINITIONAL_RULES:
+        return DEFINITIONAL_RULES[row.name]
+    if row.missing_pct > MAX_MISSING_PCT:
+        return COVERAGE
+    if abs(row.spearman_counterpart) >= REDUNDANT_SPEARMAN:
+        return REDUNDANT
+    return PASSES
 
-    Evidence is measured on the study population: the share missing, and for
-    columns dropped as redundant or leaking, the Spearman correlation with the
-    kept column or target they duplicate.
+
+def feature_decisions(study: pd.DataFrame) -> pd.DataFrame:
+    """Apply the selection rules to every source column and tabulate evidence.
+
+    Rules are checked in order: leakage, the definitional rules, coverage and
+    redundancy. The first rule a column fails is reported. Spearman with the
+    target uses log exports and skips category codes.
 
     Args:
         study: Rows returned by study_population.
 
     Returns:
         One row per source column, in source order, with its group, decision,
-        reason, percent missing and the correlation with its counterpart.
+        rule, reason, percent missing, Spearman with the target and Spearman
+        with the kept column measuring the same quantity.
+
+    Raises:
+        ValueError: If a decision differs from the one the rules imply.
     """
     table = pd.DataFrame.from_dict(
         FEATURE_DECISIONS, orient="index", columns=["group", "decision", "reason"]
     ).reindex([name for name in study if name in FEATURE_DECISIONS])
-    table["study_missing_pct"] = study[table.index].isna().mean().mul(100)
-    table["duplicates"] = pd.Series(REDUNDANT_WITH).reindex(table.index)
-    table["spearman_with_duplicate"] = [
-        study[name].corr(study[other], method="spearman")
-        if isinstance(other, str)
-        else np.nan
-        for name, other in table.duplicates.items()
+    target = np.log(study[TARGET])
+    table["missing_pct"] = study[table.index].isna().mean().mul(100)
+    table["spearman_target"] = [
+        np.nan
+        if name in CATEGORICAL_CODES
+        or table.at[name, "decision"] in (_KEY, _TARGET)
+        or not pd.api.types.is_numeric_dtype(study[name])
+        or study[name].nunique() < 2
+        else study[name].corr(target, method="spearman")
+        for name in table.index
     ]
-    return table
+    table["counterpart"] = pd.Series(COUNTERPARTS).reindex(table.index)
+    table["spearman_counterpart"] = [
+        study[name].corr(study[other], method="spearman")
+        if isinstance(other, str) and other in study
+        else np.nan
+        for name, other in table.counterpart.items()
+    ]
+    table["rule"] = table.apply(_apply_rule, axis=1)
+    implied = np.where(table.rule.isin(list(RULES)), _DROP, "keep")
+    stated = np.where(table.decision.eq(_DROP), _DROP, "keep")
+    model = ~table.decision.isin([_KEY, _TARGET])
+    mismatch = table.index[model & (implied != stated)]
+    if len(mismatch):
+        raise ValueError(f"Decisions differ from the rules for {list(mismatch)}")
+    columns = ["group", "decision", "rule", "reason", "missing_pct"]
+    return table[[*columns, "spearman_target", "counterpart", "spearman_counterpart"]]
+
+
+def rule_summary(table: pd.DataFrame) -> pd.DataFrame:
+    """Count the columns each rule drops and state the rule.
+
+    Args:
+        table: Output of feature_decisions.
+
+    Returns:
+        One row per rule with its definition, column count and columns.
+    """
+    dropped = table[table.rule.isin(list(RULES))]
+    grouped = dropped.groupby("rule")
+    return pd.DataFrame(
+        {
+            "definition": pd.Series(RULES),
+            "columns": grouped.size(),
+            "names": grouped.apply(lambda part: ", ".join(part.index)),
+        }
+    ).fillna({"columns": 0, "names": ""})
+
+
+def threshold_margins(study: pd.DataFrame, table: pd.DataFrame) -> pd.DataFrame:
+    """Compare each threshold with the kept and dropped columns either side of it.
+
+    A threshold is well placed when every kept column lies on one side and
+    every column it drops lies on the other, with a clear gap.
+
+    Args:
+        study: Rows returned by study_population.
+        table: Output of feature_decisions.
+
+    Returns:
+        For coverage and redundancy: the largest value among kept predictors,
+        the threshold and the smallest value among the columns the rule drops.
+    """
+    kept = table[table.decision.isin([_KEEP, _TRANSFORM])]
+    numeric = [
+        name
+        for name in kept.index
+        if name not in CATEGORICAL_CODES and pd.api.types.is_numeric_dtype(study[name])
+    ]
+    pairs = study[numeric].corr(method="spearman").abs().to_numpy(copy=True)
+    np.fill_diagonal(pairs, np.nan)
+    by_rule = table.groupby("rule")
+    return pd.DataFrame(
+        {
+            "largest among kept": [
+                kept.missing_pct.max(),
+                np.nanmax(pairs),
+            ],
+            "threshold": [MAX_MISSING_PCT, REDUNDANT_SPEARMAN],
+            "smallest among dropped": [
+                by_rule.get_group(COVERAGE).missing_pct.min(),
+                by_rule.get_group(REDUNDANT).spearman_counterpart.abs().min(),
+            ],
+        },
+        index=[
+            "Missing % of study rows",
+            "|Spearman| between two columns",
+        ],
+    )

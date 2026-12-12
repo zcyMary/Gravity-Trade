@@ -8,8 +8,6 @@ import numpy as np
 import pandas as pd
 from matplotlib.axes import Axes
 
-from gravity_trade.preprocessing import CORE
-
 matplotlib.use("Agg")
 COLORS = ["#156477", "#C45D38"]
 LABELS = {
@@ -34,8 +32,12 @@ LABELS = {
     "comcol": "Common colonizer",
     "comlang_ethno": "Shared ethnolinguistic language",
     "sibling_ever": "Shared polity in the past",
-    "col_dep_ever": "Past colonial dependency",
+    "sibling": "Same polity today",
+    "col_dep": "Colonial dependency today",
+    "heg_o": "Exporter was the coloniser",
+    "heg_d": "Importer was the coloniser",
     "comleg_posttrans": "Common legal origin after transition",
+    "comleg_pretrans": "Common legal origin before transition",
     "fta_wto": "WTO-recorded trade agreement",
     # CEPII V202211 ships these codes in its Label_legal_new CSV files.
     "legal_new_o_1.0": "Exporter legal origin: French civil law",
@@ -48,6 +50,17 @@ LABELS = {
     "legal_new_d_3.0": "Importer legal origin: German civil law",
     "legal_new_d_4.0": "Importer legal origin: Scandinavian law",
     "legal_new_d_5.0": "Importer legal origin: Socialist law",
+    # legal_old codes, matched to legal_new through countries in both versions.
+    "legal_old_o_1.0": "Exporter pre-transition legal origin: French civil law",
+    "legal_old_o_2.0": "Exporter pre-transition legal origin: Socialist law",
+    "legal_old_o_3.0": "Exporter pre-transition legal origin: British common law",
+    "legal_old_o_4.0": "Exporter pre-transition legal origin: German civil law",
+    "legal_old_o_5.0": "Exporter pre-transition legal origin: Scandinavian law",
+    "legal_old_d_1.0": "Importer pre-transition legal origin: French civil law",
+    "legal_old_d_2.0": "Importer pre-transition legal origin: Socialist law",
+    "legal_old_d_3.0": "Importer pre-transition legal origin: British common law",
+    "legal_old_d_4.0": "Importer pre-transition legal origin: German civil law",
+    "legal_old_d_5.0": "Importer pre-transition legal origin: Scandinavian law",
     "year": "Trade year",
     "gatt_o": "Exporter in GATT",
     "wto_o": "Exporter in WTO",
@@ -68,131 +81,6 @@ def label(feature: str) -> str:
         Human-readable axis label.
     """
     return LABELS.get(feature, feature.replace("_", " ").capitalize())
-
-
-def eda(data: pd.DataFrame, out: Path) -> None:
-    """Plot target distributions and binned gravity relationships.
-
-    Args:
-        data: Input observations in the format described above.
-        out: Destination directory for generated tables or figures.
-
-    Returns:
-        None.
-    """
-    fig, axes = plt.subplots(2, 2, figsize=(9, 6), layout="constrained")
-    levels = data.tradeflow_baci / 1000
-    edges = np.geomspace(levels.min(), levels.max(), 51)
-    axes[0, 0].hist(levels, bins=edges, color=COLORS[0])
-    axes[0, 0].set(
-        xscale="log",
-        xlabel="BACI exports, USD millions (log axis)",
-        ylabel="Rows per logarithmic bin",
-        title="Exports span many orders of magnitude",
-    )
-    axes[0, 1].hist(data.log_trade, bins=60, color=COLORS[0])
-    axes[0, 1].set(xlabel="Natural log of BACI exports", ylabel="Rows")
-    slopes = {}
-    for ax, x, label in (
-        (axes[1, 0], data.log_dist, "Log distance (km)"),
-        (axes[1, 1], data[CORE[:2]].sum(axis=1), "Log product of lagged GDPs"),
-    ):
-        valid = pd.DataFrame({"x": x, "y": data.log_trade}).dropna()
-        bins = valid.groupby(
-            pd.qcut(valid.x, 25, duplicates="drop"), observed=True
-        ).mean()
-        ax.scatter(bins.x, bins.y, s=18, color=COLORS[1])
-        ax.set(xlabel=label, ylabel="Mean log exports")
-        slopes[label] = np.polyfit(valid.x, valid.y, 1)[0]
-    change = 100 * np.expm1(slopes["Log distance (km)"] * np.log(2))
-    axes[1, 0].set_title(
-        f"Double the distance, {abs(change):.0f}% less trade (bivariate)"
-        if change < 0
-        else f"Double the distance, {change:.0f}% more trade (bivariate)"
-    )
-    axes[1, 1].set_title("Larger economies trade more")
-    axes[0, 1].set_title("Log exports cluster near the median")
-    fig.savefig(out / "eda.png", dpi=180)
-    plt.close(fig)
-    pd.Series(slopes, name="univariate_slope").to_csv(out / "eda_slopes.csv")
-    data.groupby("year").size().rename("rows").to_csv(out / "coverage.csv")
-    data_quality(data, out)
-
-
-def data_quality(data: pd.DataFrame, out: Path) -> None:
-    """Plot remaining predictor missingness and the small-value trade tail.
-
-    Args:
-        data: Input observations in the format described above.
-        out: Destination directory for generated tables or figures.
-
-    Returns:
-        None.
-    """
-    missing = data.drop(columns=["tradeflow_baci", "log_trade"]).isna().mean() * 100
-    missing = missing.loc[missing.ge(0.05)].nlargest(12).sort_values()
-    tiny = 100 * data.tradeflow_baci.lt(1).mean()
-    fig, (left, right) = plt.subplots(1, 2, figsize=(11, 4), layout="constrained")
-    bars = left.barh([label(name) for name in missing.index], missing, color=COLORS[0])
-    left.bar_label(bars, fmt="%.2f%%", padding=4, fontsize=8)
-    left.set(
-        xlabel="Missing observations (%)",
-        title="Political and historical covariate gaps",
-        xlim=(0, max(missing.max(), 1) * 1.23) if len(missing) else (0, 1),
-    )
-    counts = data.tradeflow_baci.groupby(
-        pd.cut(
-            data.tradeflow_baci,
-            bins=[0, 0.1, 1, 10, np.inf],
-            right=False,
-            labels=["Under $100", r"\$100–\$999", r"\$1,000–\$9,999", "$10,000+"],
-        ),
-        observed=False,
-    ).size()
-    shares = counts / len(data) * 100
-    bands = right.barh(
-        shares.index.astype(str), shares, color=[COLORS[1]] * 2 + [COLORS[0]] * 2
-    )
-    right.bar_label(bands, fmt="%.2f%%", padding=4, fontsize=8)
-    right.invert_yaxis()
-    right.set(
-        xlabel="Share of positive trade observations (%)",
-        title=f"{tiny:.1f}% of recorded flows are under $1,000",
-        xlim=(0, 105),
-    )
-    fig.savefig(out / "data_quality.png", dpi=180)
-    plt.close(fig)
-
-
-def missingness_heatmap(coverage: pd.DataFrame, out: Path) -> None:
-    """Show raw missingness by year, with start-up reporting gaps visible.
-
-    Args:
-        coverage: Matrix of missing percentages with variables in rows and years in
-            columns.
-        out: Destination directory for generated tables or figures.
-
-    Returns:
-        None.
-    """
-    fig, ax = plt.subplots(figsize=(10, 4.8), layout="constrained")
-    color = ax.imshow(coverage, aspect="auto", vmin=0, vmax=100, cmap="cividis")
-    ax.set_xticks(range(0, len(coverage.columns), 3), coverage.columns[::3])
-    names = {"tradeflow_baci": "BACI trade", "gdp_o": "Exporter GDP"}
-    measures = {"cost": "cost", "proc": "procedures", "time": "time"}
-    for field, name in measures.items():
-        for side, country in (("o", "Exporter"), ("d", "Importer")):
-            names[f"entry_{field}_{side}"] = f"{country} start-up {name}"
-    ax.set_yticks(
-        range(len(coverage)), [names.get(key, label(key)) for key in coverage.index]
-    )
-    ax.set(
-        xlabel="Trade year",
-        title="Business start-up measures have limited year coverage",
-    )
-    fig.colorbar(color, ax=ax, label="Missing observations (%)")
-    fig.savefig(out / "missingness_year.png", dpi=180)
-    plt.close(fig)
 
 
 def cleaning_waterfall(audit: pd.Series, out: Path) -> None:
@@ -275,52 +163,57 @@ def gdp_gap_plot(by_economy: pd.DataFrame, out: Path, top: int = 15) -> None:
     plt.close(fig)
 
 
-def trade_scatter(pairs: pd.DataFrame, mirrors: pd.DataFrame, out: Path) -> None:
-    """Plot reciprocal observations and four same-direction mirror reports.
+def _scatter_panel(
+    ax: Axes, x: pd.Series, y: pd.Series, xlabel: str, ylabel: str
+) -> None:
+    """Scatter two log trade measures against the 45-degree line.
+
+    At most 12,000 matched rows are drawn; the correlation in the title uses
+    all matched rows.
 
     Args:
-        pairs: Pair-years with both positive trade directions observed.
-        mirrors: Positive BACI and exporter/importer Comtrade and IMF amounts in logs.
-        out: Destination directory for generated tables or figures.
+        ax: Matplotlib axis receiving the chart.
+        x: Values on the horizontal axis.
+        y: Values on the vertical axis, aligned with x.
+        xlabel: Horizontal-axis label.
+        ylabel: Vertical-axis label.
 
     Returns:
         None.
     """
     from gravity_trade.model_training import SEED
 
-    def panel(ax: Axes, x: pd.Series, y: pd.Series, xlabel: str, ylabel: str) -> None:
-        """Execute the panel step.
+    observations = pd.concat([x, y], axis=1).dropna()
+    shown = observations.sample(min(12000, len(observations)), random_state=SEED)
+    lo, hi = observations.min().min(), observations.max().max()
+    ax.scatter(
+        shown.iloc[:, 0],
+        shown.iloc[:, 1],
+        s=4,
+        alpha=0.16,
+        color=COLORS[0],
+        rasterized=True,
+    )
+    ax.plot([lo, hi], [lo, hi], "--", linewidth=1, color=COLORS[1])
+    ax.set(
+        xlabel=xlabel,
+        ylabel=ylabel,
+        title=f"Pearson r = {observations.corr().iloc[0, 1]:.3f} · {len(observations):,} matched rows",
+    )
 
-        Args:
-            ax: Matplotlib axis receiving the chart.
-            x: Values on the horizontal axis.
-            y: Observed response, in the same row order as the predictors.
-            xlabel: Horizontal-axis label.
-            ylabel: Vertical-axis label.
 
-        Returns:
-            None.
-        """
-        observations = pd.concat([x, y], axis=1).dropna()
-        shown = observations.sample(min(12000, len(observations)), random_state=SEED)
-        lo, hi = observations.min().min(), observations.max().max()
-        ax.scatter(
-            shown.iloc[:, 0],
-            shown.iloc[:, 1],
-            s=4,
-            alpha=0.16,
-            color=COLORS[0],
-            rasterized=True,
-        )
-        ax.plot([lo, hi], [lo, hi], "--", linewidth=1, color=COLORS[1])
-        ax.set(
-            xlabel=xlabel,
-            ylabel=ylabel,
-            title=f"Pearson r = {observations.corr().iloc[0, 1]:.3f} · {len(observations):,} matched rows",
-        )
+def reciprocal_scatter(pairs: pd.DataFrame, out: Path) -> None:
+    """Plot A-to-B against B-to-A log exports in the same pair-year.
 
+    Args:
+        pairs: Pair-years with both positive trade directions observed.
+        out: Destination directory for the figure.
+
+    Returns:
+        None.
+    """
     fig, ax = plt.subplots(figsize=(6.5, 5.2), layout="constrained")
-    panel(
+    _scatter_panel(
         ax,
         pairs.a_to_b,
         pairs.b_to_a,
@@ -347,12 +240,24 @@ def trade_scatter(pairs: pd.DataFrame, mirrors: pd.DataFrame, out: Path) -> None
     )
     fig.savefig(out / "reciprocal_trade.png", dpi=180)
     plt.close(fig)
+
+
+def mirror_scatter(mirrors: pd.DataFrame, out: Path) -> None:
+    """Plot BACI against same-year Comtrade and IMF reports of the same flow.
+
+    Args:
+        mirrors: Positive BACI and exporter/importer Comtrade and IMF amounts in logs.
+        out: Destination directory for the figure.
+
+    Returns:
+        None.
+    """
     fig, axes = plt.subplots(2, 2, figsize=(10, 8.4), layout="constrained")
     for row, (source, label) in enumerate((("comtrade", "Comtrade"), ("imf", "IMF"))):
         for ax, side, name in zip(
             axes[row], ("o", "d"), ("Exporter", "Importer"), strict=True
         ):
-            panel(
+            _scatter_panel(
                 ax,
                 mirrors[f"tradeflow_{source}_{side}"],
                 mirrors.tradeflow_baci,
@@ -361,30 +266,6 @@ def trade_scatter(pairs: pd.DataFrame, mirrors: pd.DataFrame, out: Path) -> None
             )
     fig.suptitle("Contemporary declarations closely track the prediction target")
     fig.savefig(out / "mirror_trade.png", dpi=180)
-    plt.close(fig)
-
-
-def category_plot(binary: pd.DataFrame, out: Path) -> None:
-    """Plot descriptive mean log-trade contrasts for binary indicators.
-
-    Args:
-        binary: Binary contrasts and subgroup counts.
-        out: Destination directory for generated tables or figures.
-
-    Returns:
-        None.
-    """
-    fig, ax = plt.subplots(figsize=(8, 6.8), layout="constrained")
-    ordered = binary.sort_values("contrast")
-    bars = ax.barh(
-        [label(name) for name in ordered.feature], ordered.contrast, color=COLORS[0]
-    )
-    ax.bar_label(bars, fmt="%.2f", padding=3, fontsize=8)
-    ax.set(xlabel="Mean log trade, yes minus no")
-    ax.axvline(0, color="#667780", linewidth=0.8)
-    ax.margins(x=0.2)
-    fig.suptitle("Mean exports differ across binary trade links")
-    fig.savefig(out / "category_effects.png", dpi=180)
     plt.close(fig)
 
 
@@ -544,34 +425,6 @@ def plot_annual_composition(annual: pd.DataFrame, out: Path) -> None:
     trade.set_xticks([1996, 2000, 2005, 2010, 2015, 2020])
     fig.suptitle("Pairs first observed after 1996 tend to trade less", fontsize=13)
     fig.savefig(out / "annual_composition.png", dpi=180)
-    plt.close(fig)
-
-
-def plot_feature_outliers(data: pd.DataFrame, features: list[str], out: Path) -> None:
-    """Show logged predictor distributions with their full observed ranges.
-
-    Args:
-        data: Cleaned observations with logged gravity features.
-        features: Columns to plot.
-        out: Destination directory for the plot.
-
-    Returns:
-        None.
-    """
-    fig, axes = plt.subplots(2, 3, figsize=(10, 5.7), layout="constrained")
-    for ax, feature in zip(axes.flat, features, strict=False):
-        values = data[feature].dropna()
-        ax.hist(values, bins=50, color=COLORS[0])
-        for quantile in values.quantile([0.01, 0.99]):
-            ax.axvline(quantile, color=COLORS[1], linewidth=1, linestyle="--")
-        ax.set(xlabel=label(feature), ylabel="Rows")
-        ax.ticklabel_format(axis="y", style="plain")
-    for ax in list(axes.flat)[len(features) :]:
-        ax.set_visible(False)
-    fig.suptitle(
-        "Logged size and distance distributions · dashed lines at the 1st and 99th percentiles"
-    )
-    fig.savefig(out / "feature_outliers.png", dpi=180)
     plt.close(fig)
 
 
@@ -762,6 +615,56 @@ def association_heatmap(
     ax.set_title(title)
     fig.colorbar(heat, ax=ax, label=color_label, shrink=0.8)
     fig.savefig(out / f"{name}.png", dpi=140)
+    plt.close(fig)
+
+
+def concept_heatmaps(
+    matrices: dict[str, pd.DataFrame], decisions: pd.Series, out: Path
+) -> None:
+    """Draw one association heatmap per concept.
+
+    Args:
+        matrices: Association matrices keyed by concept, from
+            eda.concept_associations; attrs["measure"] names each measure.
+        decisions: Modelling decision for each column.
+        out: Directory that receives concept_associations.png.
+
+    Returns:
+        None.
+    """
+    rows = -(-len(matrices) // 4)
+    fig, axes = plt.subplots(rows, 4, figsize=(19, 4.6 * rows), layout="constrained")
+    heat = None
+    for ax, (group, matrix) in zip(axes.flat, matrices.items(), strict=False):
+        values = matrix.to_numpy(dtype=float)
+        heat = ax.imshow(values, vmin=0, vmax=1, cmap="Blues")
+        for i, j in np.ndindex(values.shape):
+            value = values[i, j]
+            ax.text(
+                j,
+                i,
+                "–" if np.isnan(value) else f"{value:.2f}",
+                ha="center",
+                va="center",
+                fontsize=9,
+                color="white" if value > 0.6 else "black",
+            )
+        names = list(matrix.columns)
+        ax.set_xticks(range(len(names)), names, rotation=45, ha="right", fontsize=8)
+        ax.set_yticks(
+            range(len(names)), [f"{n}\n[{decisions[n]}]" for n in names], fontsize=8
+        )
+        ax.set_title(f"{group} ({matrix.attrs.get('measure', '')})", fontsize=10)
+    for ax in axes.flat[len(matrices) :]:
+        ax.axis("off")
+    if heat is not None:
+        fig.colorbar(
+            heat, ax=axes, shrink=0.6, label="Spearman or bias-corrected Cramér's V"
+        )
+    fig.suptitle(
+        "Versions of each concept: association in the study population", fontsize=13
+    )
+    fig.savefig(out / "concept_associations.png", dpi=130)
     plt.close(fig)
 
 

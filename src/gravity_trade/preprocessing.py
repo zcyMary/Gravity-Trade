@@ -10,11 +10,12 @@ from gravity_trade.feature_metadata import FEATURE_METADATA
 from gravity_trade.paths import PREPARED, RESULTS
 
 CORE = ["log_gdp_o_lag", "log_gdp_d_lag", "log_dist"]
-LINKS = [*GEOGRAPHY, "time_gap", "legal_new_o", "legal_new_d"]
+LEGAL_ORIGINS = ["legal_new_o", "legal_new_d", "legal_old_o", "legal_old_d"]
+LINKS = [*GEOGRAPHY, "time_gap", *LEGAL_ORIGINS]
 POLICIES = POLICY
 CONTEXT = ["year", "log_pop_o_lag", "log_pop_d_lag"]
 FEATURES = CORE + LINKS + POLICIES + CONTEXT
-CATEGORICAL = ["iso3_o", "iso3_d", "legal_new_o", "legal_new_d"]
+CATEGORICAL = ["iso3_o", "iso3_d", *LEGAL_ORIGINS]
 
 
 def lagged_links(raw: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:

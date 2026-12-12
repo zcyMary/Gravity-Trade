@@ -80,17 +80,35 @@ FEATURE_METADATA = {
         "col45",
         "Retain CEPII's zero/one flag.",
     ),
-    "col_dep_ever": (
-        "One country was historically a dependency of the other",
+    "col_dep": (
+        "One country is currently a dependency of the other",
         "indicator",
-        "col_dep_ever",
-        "Retain CEPII's historical flag.",
+        "col_dep",
+        "Retain CEPII's zero/one flag.",
+    ),
+    "heg_o": (
+        "Exporter was the coloniser (hegemon) of the importer",
+        "indicator",
+        "heg_o",
+        "Retain CEPII's zero/one flag.",
+    ),
+    "heg_d": (
+        "Importer was the coloniser (hegemon) of the exporter",
+        "indicator",
+        "heg_d",
+        "Retain CEPII's zero/one flag.",
     ),
     "sibling_ever": (
         "Countries were historically part of the same political entity",
         "indicator",
         "sibling_ever",
         "Retain CEPII's historical flag.",
+    ),
+    "sibling": (
+        "Countries are currently part of the same political entity",
+        "indicator",
+        "sibling",
+        "Retain CEPII's zero/one flag.",
     ),
     "comrelig": (
         "Similarity of the partners' religious composition",
@@ -102,6 +120,12 @@ FEATURE_METADATA = {
         "Countries have the same legal origin after transition",
         "indicator",
         "comleg_posttrans",
+        "Retain CEPII's zero/one flag.",
+    ),
+    "comleg_pretrans": (
+        "Countries had the same legal origin before transition",
+        "indicator",
+        "comleg_pretrans",
         "Retain CEPII's zero/one flag.",
     ),
     "fta_wto": (
@@ -136,6 +160,12 @@ for side, role in (("o", "Exporter"), ("d", "Importer")):
                 f"{role} legal origin after transition",
                 "category code",
                 f"legal_new_{side}",
+                "Retain source code; encode a missing origin as unknown.",
+            ),
+            f"legal_old_{side}": (
+                f"{role} legal origin before transition",
+                "category code",
+                f"legal_old_{side}",
                 "Retain source code; encode a missing origin as unknown.",
             ),
             **{

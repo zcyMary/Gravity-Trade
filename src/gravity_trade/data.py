@@ -20,10 +20,14 @@ GEOGRAPHY = [
     "comlang_ethno",
     "comcol",
     "col45",
-    "col_dep_ever",
+    "col_dep",
+    "heg_o",
+    "heg_d",
     "sibling_ever",
+    "sibling",
     "comrelig",
     "comleg_posttrans",
+    "comleg_pretrans",
 ]
 POLICY = [
     "fta_wto",
@@ -62,6 +66,7 @@ COLUMNS = [
             "country_exists",
             "gmt_offset_2020",
             "legal_new",
+            "legal_old",
             *MACRO,
         )
     ],
