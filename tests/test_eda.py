@@ -25,29 +25,6 @@ def test_reciprocal_trade_matches_year_and_direction() -> None:
     assert result.iloc[0].to_dict() == pytest.approx({"a_to_b": 3.0, "b_to_a": 6.0})
 
 
-def test_category_effects_keep_binary_indicators() -> None:
-    """Sort contrasts for 0/1 indicators and skip non-binary columns."""
-    from gravity_trade.eda import category_effects
-
-    frame = pd.DataFrame(
-        {
-            "contig": [0, 0, 1],
-            "col45": [1, 0, 0],
-            "comrelig": [0, 0.5, 1],
-            "sibling_ever": [0, 1, 1],
-            "comleg_posttrans": [0, 1, 0],
-            "comlang_off": [0, 1, 1],
-            "fta_wto": [0, 1, 1],
-            "log_trade": [2.0, 4.0, 6.0],
-        }
-    )
-    binary = category_effects(frame)
-    assert binary.contrast.is_monotonic_increasing
-    assert "comrelig" not in set(binary.feature)
-    assert {"col45", "sibling_ever", "comleg_posttrans"} <= set(binary.feature)
-    assert binary.set_index("feature").at["fta_wto", "contrast"] == 3
-
-
 def test_gdp_coverage_loss_counts_missing_exporter() -> None:
     """Attribute a flow removed for missing exporter GDP to that economy."""
     from gravity_trade.data import COLUMNS
@@ -142,28 +119,6 @@ def test_source_columns_reads_header_only(tmp_path: Path) -> None:
     assert source_columns(tmp_path) == ["year", "iso3_o", "iso3_d"]
 
 
-def test_duplicate_counts_separates_territorial_versions() -> None:
-    """Count a shared ISO3 code once per territorial version in raw data."""
-    from gravity_trade.eda import duplicate_counts
-
-    raw = pd.DataFrame(
-        {
-            "iso3_o": ["DEU", "DEU", "FRA"],
-            "iso3_d": ["FRA", "FRA", "DEU"],
-            "country_id_o": ["DEU.1", "DEU.2", "FRA"],
-            "country_id_d": ["FRA", "FRA", "DEU.2"],
-            "year": [1995, 1995, 1995],
-        }
-    )
-    counts = duplicate_counts(raw, raw.iloc[[1, 2]])
-    assert counts.to_dict() == {
-        "Identical raw rows": 0,
-        "Repeated raw country-ID pair-years": 0,
-        "Repeated raw ISO3 pair-years": 1,
-        "Repeated prepared ISO3 pair-years": 0,
-    }
-
-
 def test_distance_measures_match_existing_versions() -> None:
     """Match distances from the existing version and report missing shares."""
     from gravity_trade.data import DISTANCE_COLUMNS
@@ -185,32 +140,6 @@ def test_distance_measures_match_existing_versions() -> None:
     assert table.correlation.round(12).eq(1).all()
     assert table.missing_pct.round(2).to_dict()["distcap"] == 33.33
     assert table.missing_pct.drop("distcap").eq(0).all()
-
-
-@pytest.mark.parametrize(
-    ("threshold", "dropped"),
-    [(90.0, {"sparse"}), (40.0, {"sparse", "half"})],
-)
-def test_missing_screen_counts_empty_cells_only(
-    tmp_path: Path, threshold: float, dropped: set[str]
-) -> None:
-    """Count empty cells in screened years and treat zero as recorded."""
-    from zipfile import ZipFile
-
-    from gravity_trade.data import RELEASE
-    from gravity_trade.eda import missing_screen
-
-    lines = ["year,zeros,half,sparse", "1994,,,", "1995,0,1,", "1996,0,,"]
-    lines += [
-        f"{year},0,{year % 2 or ''},{'' if year < 2005 else 1}"
-        for year in range(1997, 2006)
-    ]
-    with ZipFile(tmp_path / RELEASE, "w") as zipped:
-        zipped.writestr("Gravity_V202211.csv", "\n".join(lines) + "\n")
-    table = missing_screen(tmp_path, years=(1995, 2005), threshold=threshold)
-    assert table.loc["zeros", "empty"] == 0
-    assert table.loc["sparse", "missing_pct"] == pytest.approx(100 * 10 / 11)
-    assert set(table.index[table.over_threshold]) == dropped
 
 
 def test_dataset_shapes_counts_every_source_row(tmp_path: Path) -> None:

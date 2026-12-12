@@ -8,25 +8,14 @@ import pandas as pd
 from pandas.api.types import is_numeric_dtype
 
 from gravity_trade.data import (
-    BUSINESS_COLUMNS,
-    COLUMNS,
     DISTANCE_COLUMNS,
-    EDA_COLUMNS,
-    GEOGRAPHY,
     MIRROR_COLUMNS,
     RELEASE,
-    SIDES,
 )
 from gravity_trade.feature_metadata import FEATURE_METADATA
 from gravity_trade.paths import RAW
 from gravity_trade.preprocessing import FEATURES, lagged_links
 
-MISSING_THRESHOLD = 90.0
-BINARY = (
-    *GEOGRAPHY,
-    "fta_wto",
-    *(f"{indicator}_{side}" for side in SIDES for indicator in ("gatt", "wto", "eu")),
-)
 CORRELATION_FEATURES = [
     "log_gdp_o_lag",
     "log_pop_o_lag",
@@ -63,26 +52,6 @@ def active_links(raw: pd.DataFrame) -> pd.DataFrame:
     ]
 
 
-def coverage_by_year(raw: pd.DataFrame) -> pd.DataFrame:
-    """Return raw percent missing by year among active cross-border links.
-
-    Args:
-        raw: Raw CEPII country-pair-year records.
-
-    Returns:
-        Missingness percentages with variables in rows and trade years in columns.
-    """
-    cols = [
-        "tradeflow_baci",
-        "gdp_o",
-        "diplo_disagreement",
-        "comrelig",
-        *BUSINESS_COLUMNS,
-    ]
-    active = active_links(raw)
-    return active[cols].isna().groupby(active.year).mean().mul(100).T
-
-
 def reciprocal_trade(data: pd.DataFrame) -> pd.DataFrame:
     """Return one pair-year with both trade directions observed per row.
 
@@ -116,32 +85,6 @@ def mirror_trade(raw: pd.DataFrame) -> pd.DataFrame:
     """
     trades = active_links(raw)[["tradeflow_baci", *MIRROR_COLUMNS]]
     return np.log(trades.where(trades.gt(0))).dropna(subset=["tradeflow_baci"])
-
-
-def category_effects(data: pd.DataFrame) -> pd.DataFrame:
-    """Summarize observed log-trade contrasts and their sample sizes by group.
-
-    Args:
-        data: Input observations in the format described above.
-
-    Returns:
-        Binary contrasts sorted from lowest to highest.
-    """
-    binary = []
-    for name in (feature for feature in BINARY if feature in data):
-        if not data[name].dropna().isin([0, 1]).all():
-            continue
-        groups = data.groupby(name).log_trade.agg(["size", "mean"])
-        if len(groups) == 2:
-            binary.append(
-                {
-                    "feature": name,
-                    "contrast": groups.at[1, "mean"] - groups.at[0, "mean"],
-                    "n_yes": groups.at[1, "size"],
-                    "n_no": groups.at[0, "size"],
-                }
-            )
-    return pd.DataFrame(binary).sort_values("contrast")
 
 
 def conditioned_distance(train: pd.DataFrame) -> pd.DataFrame:
@@ -202,20 +145,6 @@ def annual_composition(data: pd.DataFrame) -> pd.DataFrame:
     annual["first_observed_rows"] = data.loc[new].groupby("year").size()
     annual["first_observed_rows"] = annual.first_observed_rows.fillna(0).astype(int)
     return annual
-
-
-def feature_outliers(data: pd.DataFrame) -> pd.DataFrame:
-    """Summarize the observed tails of the numeric gravity features.
-
-    Args:
-        data: Cleaned observations with logged lagged size and distance features.
-
-    Returns:
-        Nonmissing counts, extrema, and selected quantiles for each feature.
-    """
-    features = CORRELATION_FEATURES[:5]
-    summary = data[features].describe(percentiles=[0.01, 0.25, 0.5, 0.75, 0.99]).T
-    return summary[["count", "min", "1%", "25%", "50%", "75%", "99%", "max"]]
 
 
 def gdp_coverage_loss(raw: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -348,46 +277,6 @@ def panel_dimensions(raw: pd.DataFrame, data: pd.DataFrame) -> pd.DataFrame:
     )
 
 
-def missing_screen(
-    raw_dir: Path = RAW,
-    years: tuple[int, int] = (1995, 2020),
-    threshold: float = MISSING_THRESHOLD,
-) -> pd.DataFrame:
-    """Screen every source column by its share of empty cells.
-
-    The archive is read in chunks of rows and only empty-cell counts are kept,
-    so the full file is never held in memory. A cell is missing only when it
-    is empty; zero is a recorded value.
-
-    Args:
-        raw_dir: Directory that holds the pinned CEPII archive.
-        years: Inclusive first and last years of the rows to screen.
-        threshold: Percentage of empty cells above which a column is dropped.
-
-    Returns:
-        One row per source column in file order with its empty cells, their
-        percentage, whether it exceeds threshold, and how load_data uses it.
-    """
-    empty = pd.Series(0, index=source_columns(raw_dir))
-    rows = 0
-    with ZipFile(raw_dir / RELEASE) as zipped, zipped.open("Gravity_V202211.csv") as f:
-        for chunk in pd.read_csv(f, chunksize=200_000, low_memory=False):
-            chunk = chunk.loc[chunk.year.between(*years)]
-            empty += chunk.isna().sum()
-            rows += len(chunk)
-    table = pd.DataFrame({"empty": empty, "missing_pct": 100 * empty / rows})
-    table["over_threshold"] = table.missing_pct.gt(threshold)
-    table["loaded_for"] = [
-        "modelling"
-        if name in COLUMNS
-        else "EDA only"
-        if name in EDA_COLUMNS
-        else "not read"
-        for name in table.index
-    ]
-    return table
-
-
 def _kind(values: pd.Series) -> str:
     """Classify a column as text, binary or numeric.
 
@@ -513,35 +402,6 @@ def concept_associations(
                 }
             )
     return matrices, pd.DataFrame(rows).set_index(["concept", "column"])
-
-
-def duplicate_counts(raw: pd.DataFrame, data: pd.DataFrame) -> pd.Series:
-    """Count repeated rows and keys before and after cleaning.
-
-    CEPII keys raw rows by country ID, which separates territorial versions
-    that share one ISO3 code. The prepared data must hold one row per
-    exporter, importer and year.
-
-    Args:
-        raw: Raw CEPII country-pair-year records.
-        data: Prepared observations returned by clean.
-
-    Returns:
-        Counts of identical raw rows, repeated raw country-ID and ISO3
-        pair-years, and repeated prepared ISO3 pair-years.
-    """
-    keys = ["iso3_o", "iso3_d", "year"]
-    return pd.Series(
-        {
-            "Identical raw rows": raw.duplicated().sum(),
-            "Repeated raw country-ID pair-years": raw.duplicated(
-                ["country_id_o", "country_id_d", "year"]
-            ).sum(),
-            "Repeated raw ISO3 pair-years": raw.duplicated(keys).sum(),
-            "Repeated prepared ISO3 pair-years": data.duplicated(keys).sum(),
-        },
-        name="rows",
-    ).astype(int)
 
 
 def duplicate_comparison(raw: pd.DataFrame, data: pd.DataFrame) -> pd.DataFrame:
@@ -731,34 +591,6 @@ def binary_summary(frame: pd.DataFrame, columns: pd.Index) -> pd.DataFrame:
             "missing": missing,
             "other": len(values) - zero - one - missing,
             "1_pct_of_all": 100 * one / len(values),
-        }
-    return pd.DataFrame.from_dict(rows, orient="index")
-
-
-def frequency_summary(
-    frame: pd.DataFrame, columns: pd.Index, top: int = 8
-) -> pd.DataFrame:
-    """List the most frequent levels of categorical and discrete columns.
-
-    Args:
-        frame: Observations holding the columns.
-        columns: Categorical or discrete columns.
-        top: Number of levels to show per column.
-
-    Returns:
-        One row per column with distinct levels, gaps, the top levels with
-        their row counts, and the rows in all remaining levels.
-    """
-    rows = {}
-    for name in columns:
-        counts = frame[name].value_counts(dropna=True)
-        rows[name] = {
-            "distinct_observed": len(counts),
-            "missing": frame[name].isna().sum(),
-            "top_levels (rows)": " | ".join(
-                f"{value}: {count:,}" for value, count in counts.head(top).items()
-            ),
-            "other_observed_rows": counts.iloc[top:].sum(),
         }
     return pd.DataFrame.from_dict(rows, orient="index")
 
