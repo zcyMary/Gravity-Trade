@@ -327,8 +327,6 @@ _START_UP = _sides("entry_cost", "entry_proc", "entry_time", "entry_tp")
 _CODES = _sides("country_id", "iso3", "iso3num")
 _MEMBERSHIP = _sides("gatt", "wto")
 
-# Concepts that CEPII records in more than one column. Numeric concepts are
-# compared with Spearman correlation, categorical ones with Cramér's V.
 CONTINUOUS_CONCEPTS = {
     "Distance": ["dist", "distcap", *DISTANCE_COLUMNS[1:]],
     "Exporter size": _SIZE["Exporter"],
@@ -1311,7 +1309,7 @@ DEFINITIONAL_RULES = {
     "gdp_source_d": DEFINITION_METADATA,
     "fta_wto_raw": DEFINITION_SUPERSEDED,
 }
-# The kept column that measures the same quantity. gdpcap is gdp / pop, both kept.
+
 COUNTERPARTS = {
     "distcap": "dist",
     "distw_harmonic": "dist",
