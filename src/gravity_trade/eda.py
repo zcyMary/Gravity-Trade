@@ -1273,7 +1273,6 @@ FEATURE_DECISIONS: dict[str, tuple[str, str, str]] = {
 }
 # Kept counterpart used to measure the redundancy of a dropped column.
 # Thresholds applied to every source column, measured on the study population.
-LEAKAGE_SPEARMAN = 0.9
 REDUNDANT_SPEARMAN = 0.9
 MAX_MISSING_PCT = 30.0
 
@@ -1286,7 +1285,7 @@ COVERAGE = "6 low coverage"
 REDUNDANT = "7 redundant"
 PASSES = "passes all rules"
 RULES = {
-    LEAKAGE: f"|Spearman with the target| >= {LEAKAGE_SPEARMAN}",
+    LEAKAGE: "Another report of the target flow",
     DEFINITION_FUTURE: "Measured after every target year",
     DEFINITION_DETERMINED: "An exact function of kept columns",
     DEFINITION_METADATA: "Documents a source or a code, not the pair",
@@ -1334,7 +1333,7 @@ def _apply_rule(row: pd.Series) -> str:
     """Return the first selection rule that a source column fails."""
     if row.decision in (_KEY, _TARGET):
         return row.decision
-    if abs(row.spearman_target) >= LEAKAGE_SPEARMAN:
+    if row.name in TARGET_VERSIONS:
         return LEAKAGE
     if row.name in DEFINITIONAL_RULES:
         return DEFINITIONAL_RULES[row.name]
@@ -1426,9 +1425,8 @@ def threshold_margins(study: pd.DataFrame, table: pd.DataFrame) -> pd.DataFrame:
         table: Output of feature_decisions.
 
     Returns:
-        For leakage, coverage and redundancy: the largest value among kept
-        predictors, the threshold and the smallest value among the columns the
-        rule drops.
+        For coverage and redundancy: the largest value among kept predictors,
+        the threshold and the smallest value among the columns the rule drops.
     """
     kept = table[table.decision.isin([_KEEP, _TRANSFORM])]
     numeric = [
@@ -1442,19 +1440,16 @@ def threshold_margins(study: pd.DataFrame, table: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(
         {
             "largest among kept": [
-                kept.spearman_target.abs().max(),
                 kept.missing_pct.max(),
                 np.nanmax(pairs),
             ],
-            "threshold": [LEAKAGE_SPEARMAN, MAX_MISSING_PCT, REDUNDANT_SPEARMAN],
+            "threshold": [MAX_MISSING_PCT, REDUNDANT_SPEARMAN],
             "smallest among dropped": [
-                by_rule.get_group(LEAKAGE).spearman_target.abs().min(),
                 by_rule.get_group(COVERAGE).missing_pct.min(),
                 by_rule.get_group(REDUNDANT).spearman_counterpart.abs().min(),
             ],
         },
         index=[
-            "|Spearman with target|",
             "Missing % of study rows",
             "|Spearman| between two columns",
         ],

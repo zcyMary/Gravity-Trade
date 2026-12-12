@@ -313,7 +313,7 @@ def test_feature_decisions_follow_the_thresholds() -> None:
     study = pd.DataFrame(
         {
             "tradeflow_baci": trade,
-            "tradeflow_imf_o": trade * np.exp(rng.normal(scale=0.05, size=n)),
+            "tradeflow_imf_o": rng.permutation(trade),
             "dist": dist,
             "distcap": dist * 1.01,
             "entry_cost_o": np.where(np.arange(n) < n // 2, np.nan, dist),
@@ -329,7 +329,6 @@ def test_feature_decisions_follow_the_thresholds() -> None:
     assert rules["entry_cost_o"] == COVERAGE
     assert rules["scaled_sci_2021"] == DEFINITION_FUTURE
     assert rules["dist"] == rules["contig"] == PASSES
-    study["contig"] = study.dist
-    study["dist"] = trade
+    study["dist"] = np.where(np.arange(n) < n // 2, np.nan, dist)
     with pytest.raises(ValueError, match="dist"):
         feature_decisions(study)
