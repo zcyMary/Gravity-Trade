@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -325,3 +326,34 @@ def test_show_displays_saved_figure(
     monkeypatch.setattr(IPython.display, "display", shown.append)
     show("figure.png", tmp_path)
     assert len(shown) == 1 and shown[0].filename == str(tmp_path / "figure.png")
+
+
+def test_concept_associations_cover_every_version(tmp_path) -> None:
+    """Compare every version of a concept and draw one panel per concept."""
+    from gravity_trade import plotting
+    from gravity_trade.eda import (
+        CONCEPT_GROUPS,
+        FEATURE_DECISIONS,
+        concept_associations,
+    )
+
+    rng = np.random.default_rng(0)
+    n = 200
+    columns = {name for group in CONCEPT_GROUPS.values() for name in group}
+    study = pd.DataFrame(
+        {name: rng.integers(0, 2, n).astype(float) for name in columns}
+    )
+    study["heg_d"] = np.where(study.heg_o.eq(1), 0.0, study.heg_d)
+    study["col_dep_ever"] = study.heg_o + study.heg_d
+    study["tradeflow_baci"] = np.exp(rng.normal(size=n) + 2 * study.col_dep_ever)
+
+    matrices, summary = concept_associations(study)
+
+    assert list(matrices) == list(CONCEPT_GROUPS)
+    colonial = matrices["Colonial ties"]
+    assert colonial.at["heg_o", "col_dep_ever"] > colonial.at["heg_o", "col45"]
+    assert summary.loc[("Colonial ties", "col_dep_ever"), "decision"] == "drop"
+    assert summary.loc[("Colonial ties", "col_dep_ever"), "eta_log_trade"] > 0.5
+    decisions = pd.Series({name: FEATURE_DECISIONS[name][1] for name in columns})
+    plotting.concept_heatmaps(matrices, decisions, tmp_path)
+    assert (tmp_path / "concept_associations.png").exists()

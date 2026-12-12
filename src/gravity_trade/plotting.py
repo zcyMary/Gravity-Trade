@@ -34,8 +34,12 @@ LABELS = {
     "comcol": "Common colonizer",
     "comlang_ethno": "Shared ethnolinguistic language",
     "sibling_ever": "Shared polity in the past",
-    "col_dep_ever": "Past colonial dependency",
+    "sibling": "Same polity today",
+    "col_dep": "Colonial dependency today",
+    "heg_o": "Exporter was the coloniser",
+    "heg_d": "Importer was the coloniser",
     "comleg_posttrans": "Common legal origin after transition",
+    "comleg_pretrans": "Common legal origin before transition",
     "fta_wto": "WTO-recorded trade agreement",
     # CEPII V202211 ships these codes in its Label_legal_new CSV files.
     "legal_new_o_1.0": "Exporter legal origin: French civil law",
@@ -48,6 +52,17 @@ LABELS = {
     "legal_new_d_3.0": "Importer legal origin: German civil law",
     "legal_new_d_4.0": "Importer legal origin: Scandinavian law",
     "legal_new_d_5.0": "Importer legal origin: Socialist law",
+    # legal_old codes, matched to legal_new through countries in both versions.
+    "legal_old_o_1.0": "Exporter pre-transition legal origin: French civil law",
+    "legal_old_o_2.0": "Exporter pre-transition legal origin: Socialist law",
+    "legal_old_o_3.0": "Exporter pre-transition legal origin: British common law",
+    "legal_old_o_4.0": "Exporter pre-transition legal origin: German civil law",
+    "legal_old_o_5.0": "Exporter pre-transition legal origin: Scandinavian law",
+    "legal_old_d_1.0": "Importer pre-transition legal origin: French civil law",
+    "legal_old_d_2.0": "Importer pre-transition legal origin: Socialist law",
+    "legal_old_d_3.0": "Importer pre-transition legal origin: British common law",
+    "legal_old_d_4.0": "Importer pre-transition legal origin: German civil law",
+    "legal_old_d_5.0": "Importer pre-transition legal origin: Scandinavian law",
     "year": "Trade year",
     "gatt_o": "Exporter in GATT",
     "wto_o": "Exporter in WTO",
@@ -779,6 +794,57 @@ def association_heatmap(
     ax.set_title(title)
     fig.colorbar(heat, ax=ax, label=color_label, shrink=0.8)
     fig.savefig(out / f"{name}.png", dpi=140)
+    plt.close(fig)
+
+
+def concept_heatmaps(
+    matrices: dict[str, pd.DataFrame], decisions: pd.Series, out: Path
+) -> None:
+    """Draw one Cramér's V heatmap per categorical concept.
+
+    Args:
+        matrices: Cramér's V matrices keyed by concept, from
+            eda.concept_associations.
+        decisions: Modelling decision for each column.
+        out: Directory that receives concept_associations.png.
+
+    Returns:
+        None.
+    """
+    fig, axes = plt.subplots(2, 4, figsize=(18, 9))
+    heat = None
+    for ax, (group, matrix) in zip(axes.flat, matrices.items(), strict=False):
+        values = matrix.to_numpy(dtype=float)
+        heat = ax.imshow(values, vmin=0, vmax=1, cmap="Blues")
+        for i, j in np.ndindex(values.shape):
+            value = values[i, j]
+            ax.text(
+                j,
+                i,
+                "–" if np.isnan(value) else f"{value:.2f}",
+                ha="center",
+                va="center",
+                fontsize=9,
+                color="white" if value > 0.6 else "black",
+            )
+        names = list(matrix.columns)
+        ax.set_xticks(range(len(names)), names, rotation=45, ha="right", fontsize=8)
+        ax.set_yticks(
+            range(len(names)), [f"{n}\n[{decisions[n]}]" for n in names], fontsize=8
+        )
+        ax.set_title(group, fontsize=10)
+    for ax in axes.flat[len(matrices) :]:
+        ax.axis("off")
+    if heat is not None:
+        fig.colorbar(
+            heat, ax=axes.flat[-1], fraction=0.5, label="Bias-corrected Cramér's V"
+        )
+    fig.suptitle(
+        "Versions of each categorical concept: association in the study population",
+        fontsize=13,
+    )
+    fig.tight_layout()
+    fig.savefig(out / "concept_associations.png", dpi=130)
     plt.close(fig)
 
 

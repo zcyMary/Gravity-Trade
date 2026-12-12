@@ -452,6 +452,69 @@ def distance_measures(raw: pd.DataFrame, data: pd.DataFrame) -> pd.DataFrame:
     ).sort_values("correlation", ascending=False)
 
 
+# Categorical concepts that CEPII records in more than one version.
+CONCEPT_GROUPS = {
+    "Colonial ties": ["heg_o", "heg_d", "col_dep", "col_dep_ever", "col45", "comcol"],
+    "Shared polity": ["sibling_ever", "sibling"],
+    "Common legal origin": [
+        "comleg_posttrans",
+        "comleg_pretrans",
+        "transition_legalchange",
+    ],
+    "Exporter legal origin": ["legal_new_o", "legal_old_o"],
+    "Importer legal origin": ["legal_new_d", "legal_old_d"],
+    "Trade agreements": ["fta_wto", "fta_wto_raw", "rta_type"],
+    "Common language": ["comlang_off", "comlang_ethno"],
+}
+
+
+def concept_associations(
+    study: pd.DataFrame,
+) -> tuple[dict[str, pd.DataFrame], pd.DataFrame]:
+    """Compare the versions of each categorical concept on the study population.
+
+    Every column is treated as a category, so bias-corrected Cramér's V applies
+    to binary flags and to arbitrary codes alike. For a binary pair it equals
+    the absolute correlation.
+
+    Args:
+        study: Rows returned by study_population.
+
+    Returns:
+        Cramér's V matrices keyed by concept, and one row per column with its
+        decision, its strongest V with another kept column of the concept, its
+        correlation ratio with log exports and its percent missing.
+    """
+    target = np.log(study[TARGET].to_numpy(dtype=float))
+    columns = [name for group in CONCEPT_GROUPS.values() for name in group]
+    codes = {name: pd.factorize(study[name].astype("string"))[0] for name in columns}
+    matrices, rows = {}, []
+    for group, names in CONCEPT_GROUPS.items():
+        matrix = pd.DataFrame(
+            [
+                [1.0 if a == b else _cramers_v(codes[a], codes[b]) for b in names]
+                for a in names
+            ],
+            index=names,
+            columns=names,
+        )
+        matrices[group] = matrix
+        kept = [name for name in names if FEATURE_DECISIONS[name][1] != _DROP]
+        for name in names:
+            others = matrix.loc[name, [k for k in kept if k != name]]
+            rows.append(
+                {
+                    "concept": group,
+                    "column": name,
+                    "decision": FEATURE_DECISIONS[name][1],
+                    "max_v_with_kept": others.max() if len(others) else np.nan,
+                    "eta_log_trade": _correlation_ratio(codes[name], target),
+                    "missing_pct": 100 * study[name].isna().mean(),
+                }
+            )
+    return matrices, pd.DataFrame(rows).set_index(["concept", "column"])
+
+
 def duplicate_counts(raw: pd.DataFrame, data: pd.DataFrame) -> pd.Series:
     """Count repeated rows and keys before and after cleaning.
 
@@ -1163,11 +1226,23 @@ FEATURE_DECISIONS: dict[str, tuple[str, str, str]] = {
     "comlang_ethno": ("culture", _KEEP, "Common spoken language."),
     "comcol": ("history", _KEEP, "Common coloniser."),
     "col45": ("history", _KEEP, "Colonial link after 1945."),
-    "legal_old_o": ("institutions", _DROP, "Superseded by legal_new_o."),
-    "legal_old_d": ("institutions", _DROP, "Superseded by legal_new_d."),
+    "legal_old_o": (
+        "institutions",
+        _KEEP,
+        "Legal origin before transition; marks former socialist law.",
+    ),
+    "legal_old_d": (
+        "institutions",
+        _KEEP,
+        "Legal origin before transition; marks former socialist law.",
+    ),
     "legal_new_o": ("institutions", _KEEP, "Legal origin, as a category."),
     "legal_new_d": ("institutions", _KEEP, "Legal origin, as a category."),
-    "comleg_pretrans": ("institutions", _DROP, "Redundant with comleg_posttrans."),
+    "comleg_pretrans": (
+        "institutions",
+        _KEEP,
+        "Common legal origin before transition; V = 0.77 with posttrans.",
+    ),
     "comleg_posttrans": ("institutions", _KEEP, "Common legal origin today."),
     "transition_legalchange": (
         "institutions",
@@ -1175,15 +1250,19 @@ FEATURE_DECISIONS: dict[str, tuple[str, str, str]] = {
         "Derivable from the two legal flags.",
     ),
     "comrelig": ("culture", _KEEP, "Religious proximity index."),
-    "heg_o": ("history", _DROP, "Rare flag (<0.4% ones) covered by col_dep_ever."),
-    "heg_d": ("history", _DROP, "Rare flag (<0.4% ones) covered by col_dep_ever."),
-    "col_dep_ever": ("history", _KEEP, "Any past colonial dependency."),
-    "col_dep": ("history", _DROP, "Rare current flag covered by col_dep_ever."),
+    "heg_o": ("history", _KEEP, "Exporter was the coloniser: direction of the tie."),
+    "heg_d": ("history", _KEEP, "Importer was the coloniser: direction of the tie."),
+    "col_dep_ever": (
+        "history",
+        _DROP,
+        "Equals heg_o + heg_d; collinear with the kept pair.",
+    ),
+    "col_dep": ("history", _KEEP, "Dependency still in force."),
     "col_dep_end_year": ("history", _DROP, "Over 98% missing."),
     "col_dep_end_conflict": ("history", _DROP, "Over 98% missing."),
     "empire": ("history", _DROP, "Over 98% missing."),
     "sibling_ever": ("history", _KEEP, "Shared past polity."),
-    "sibling": ("history", _DROP, "Current subset of sibling_ever."),
+    "sibling": ("history", _KEEP, "Still part of the same polity."),
     "sever_year": ("history", _DROP, "Mostly missing; defined only for siblings."),
     "sib_conflict": ("history", _DROP, "Mostly missing; defined only for siblings."),
     "pop_o": ("size", _TRANSFORM, "Lagged one year and logged."),
@@ -1263,9 +1342,6 @@ REDUNDANT_WITH = {
     "pop_pwt_d": "pop_d",
     "gdp_ppp_pwt_o": "gdp_o",
     "gdp_ppp_pwt_d": "gdp_d",
-    "comleg_pretrans": "comleg_posttrans",
-    "sibling": "sibling_ever",
-    "col_dep": "col_dep_ever",
     "fta_wto_raw": "fta_wto",
     "tradeflow_comtrade_o": TARGET,
     "tradeflow_comtrade_d": TARGET,
