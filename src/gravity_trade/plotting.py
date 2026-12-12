@@ -275,52 +275,57 @@ def gdp_gap_plot(by_economy: pd.DataFrame, out: Path, top: int = 15) -> None:
     plt.close(fig)
 
 
-def trade_scatter(pairs: pd.DataFrame, mirrors: pd.DataFrame, out: Path) -> None:
-    """Plot reciprocal observations and four same-direction mirror reports.
+def _scatter_panel(
+    ax: Axes, x: pd.Series, y: pd.Series, xlabel: str, ylabel: str
+) -> None:
+    """Scatter two log trade measures against the 45-degree line.
+
+    At most 12,000 matched rows are drawn; the correlation in the title uses
+    all matched rows.
 
     Args:
-        pairs: Pair-years with both positive trade directions observed.
-        mirrors: Positive BACI and exporter/importer Comtrade and IMF amounts in logs.
-        out: Destination directory for generated tables or figures.
+        ax: Matplotlib axis receiving the chart.
+        x: Values on the horizontal axis.
+        y: Values on the vertical axis, aligned with x.
+        xlabel: Horizontal-axis label.
+        ylabel: Vertical-axis label.
 
     Returns:
         None.
     """
     from gravity_trade.model_training import SEED
 
-    def panel(ax: Axes, x: pd.Series, y: pd.Series, xlabel: str, ylabel: str) -> None:
-        """Execute the panel step.
+    observations = pd.concat([x, y], axis=1).dropna()
+    shown = observations.sample(min(12000, len(observations)), random_state=SEED)
+    lo, hi = observations.min().min(), observations.max().max()
+    ax.scatter(
+        shown.iloc[:, 0],
+        shown.iloc[:, 1],
+        s=4,
+        alpha=0.16,
+        color=COLORS[0],
+        rasterized=True,
+    )
+    ax.plot([lo, hi], [lo, hi], "--", linewidth=1, color=COLORS[1])
+    ax.set(
+        xlabel=xlabel,
+        ylabel=ylabel,
+        title=f"Pearson r = {observations.corr().iloc[0, 1]:.3f} · {len(observations):,} matched rows",
+    )
 
-        Args:
-            ax: Matplotlib axis receiving the chart.
-            x: Values on the horizontal axis.
-            y: Observed response, in the same row order as the predictors.
-            xlabel: Horizontal-axis label.
-            ylabel: Vertical-axis label.
 
-        Returns:
-            None.
-        """
-        observations = pd.concat([x, y], axis=1).dropna()
-        shown = observations.sample(min(12000, len(observations)), random_state=SEED)
-        lo, hi = observations.min().min(), observations.max().max()
-        ax.scatter(
-            shown.iloc[:, 0],
-            shown.iloc[:, 1],
-            s=4,
-            alpha=0.16,
-            color=COLORS[0],
-            rasterized=True,
-        )
-        ax.plot([lo, hi], [lo, hi], "--", linewidth=1, color=COLORS[1])
-        ax.set(
-            xlabel=xlabel,
-            ylabel=ylabel,
-            title=f"Pearson r = {observations.corr().iloc[0, 1]:.3f} · {len(observations):,} matched rows",
-        )
+def reciprocal_scatter(pairs: pd.DataFrame, out: Path) -> None:
+    """Plot A-to-B against B-to-A log exports in the same pair-year.
 
+    Args:
+        pairs: Pair-years with both positive trade directions observed.
+        out: Destination directory for the figure.
+
+    Returns:
+        None.
+    """
     fig, ax = plt.subplots(figsize=(6.5, 5.2), layout="constrained")
-    panel(
+    _scatter_panel(
         ax,
         pairs.a_to_b,
         pairs.b_to_a,
@@ -347,12 +352,24 @@ def trade_scatter(pairs: pd.DataFrame, mirrors: pd.DataFrame, out: Path) -> None
     )
     fig.savefig(out / "reciprocal_trade.png", dpi=180)
     plt.close(fig)
+
+
+def mirror_scatter(mirrors: pd.DataFrame, out: Path) -> None:
+    """Plot BACI against same-year Comtrade and IMF reports of the same flow.
+
+    Args:
+        mirrors: Positive BACI and exporter/importer Comtrade and IMF amounts in logs.
+        out: Destination directory for the figure.
+
+    Returns:
+        None.
+    """
     fig, axes = plt.subplots(2, 2, figsize=(10, 8.4), layout="constrained")
     for row, (source, label) in enumerate((("comtrade", "Comtrade"), ("imf", "IMF"))):
         for ax, side, name in zip(
             axes[row], ("o", "d"), ("Exporter", "Importer"), strict=True
         ):
-            panel(
+            _scatter_panel(
                 ax,
                 mirrors[f"tradeflow_{source}_{side}"],
                 mirrors.tradeflow_baci,
