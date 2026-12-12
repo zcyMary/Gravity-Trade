@@ -119,29 +119,6 @@ def test_source_columns_reads_header_only(tmp_path: Path) -> None:
     assert source_columns(tmp_path) == ["year", "iso3_o", "iso3_d"]
 
 
-def test_distance_measures_match_existing_versions() -> None:
-    """Match distances from the existing version and report missing shares."""
-    from gravity_trade.data import DISTANCE_COLUMNS
-    from gravity_trade.eda import distance_measures
-
-    dist = [100.0, 200.0, 400.0, 999.0]
-    raw = pd.DataFrame(
-        {
-            "iso3_o": ["AAA", "AAA", "BBB", "BBB"],
-            "iso3_d": ["BBB", "CCC", "CCC", "CCC"],
-            "year": 2000,
-            "country_exists_o": [1, 1, 1, 0],
-            "country_exists_d": 1,
-            "dist": dist,
-        }
-    ).assign(**{name: [2 * value for value in dist] for name in DISTANCE_COLUMNS})
-    raw.loc[0, "distcap"] = None
-    table = distance_measures(raw, raw.iloc[:3])
-    assert table.correlation.round(12).eq(1).all()
-    assert table.missing_pct.round(2).to_dict()["distcap"] == 33.33
-    assert table.missing_pct.drop("distcap").eq(0).all()
-
-
 def test_dataset_shapes_counts_every_source_row(tmp_path: Path) -> None:
     """Count source rows across all years and report each frame's year span."""
     from zipfile import ZipFile
@@ -262,6 +239,7 @@ def test_concept_associations_cover_every_version(tmp_path) -> None:
     from gravity_trade import plotting
     from gravity_trade.eda import (
         CONCEPT_GROUPS,
+        CONTINUOUS_CONCEPTS,
         FEATURE_DECISIONS,
         concept_associations,
     )
@@ -275,17 +253,46 @@ def test_concept_associations_cover_every_version(tmp_path) -> None:
     study["heg_d"] = np.where(study.heg_o.eq(1), 0.0, study.heg_d)
     study["col_dep_ever"] = study.heg_o + study.heg_d
     study["tradeflow_baci"] = np.exp(rng.normal(size=n) + 2 * study.col_dep_ever)
+    numeric = {name for group in CONTINUOUS_CONCEPTS.values() for name in group}
+    for name in numeric:
+        study[name] = rng.uniform(100, 10_000, n)
+    for name in CONTINUOUS_CONCEPTS["Distance"][2:]:
+        study[name] = 1.1 * study.dist
+    columns |= numeric
 
     matrices, summary = concept_associations(study)
 
-    assert list(matrices) == list(CONCEPT_GROUPS)
+    assert list(matrices) == [*CONTINUOUS_CONCEPTS, *CONCEPT_GROUPS]
+    distance = matrices["Distance"]
+    assert distance.attrs["measure"] == "Spearman"
+    assert distance.at["dist", "distw_harmonic"] == 1
+    assert distance.at["dist", "distcap"] < 0.5
     colonial = matrices["Colonial ties"]
     assert colonial.at["heg_o", "col_dep_ever"] > colonial.at["heg_o", "col45"]
     assert summary.loc[("Colonial ties", "col_dep_ever"), "decision"] == "drop"
-    assert summary.loc[("Colonial ties", "col_dep_ever"), "eta_log_trade"] > 0.5
+    assert summary.loc[("Colonial ties", "col_dep_ever"), "log_trade_assoc"] > 0.5
     decisions = pd.Series({name: FEATURE_DECISIONS[name][1] for name in columns})
     plotting.concept_heatmaps(matrices, decisions, tmp_path)
     assert (tmp_path / "concept_associations.png").exists()
+
+
+def test_concepts_cover_every_source_column() -> None:
+    """Place every source column except the target in exactly one concept."""
+    from gravity_trade.eda import (
+        CONCEPT_GROUPS,
+        CONTINUOUS_CONCEPTS,
+        FEATURE_DECISIONS,
+        TARGET,
+        TARGET_VERSIONS,
+        UNGROUPED,
+    )
+
+    groups = [*CONTINUOUS_CONCEPTS.values(), *CONCEPT_GROUPS.values()]
+    names = [name for group in groups for name in group]
+    names += [*UNGROUPED, *TARGET_VERSIONS]
+    assert len(names) == len(set(names))
+    assert set(names) == set(FEATURE_DECISIONS) - {TARGET}
+    assert all(len(group) > 1 for group in groups)
 
 
 def test_feature_decisions_follow_the_thresholds() -> None:

@@ -11,6 +11,7 @@ from gravity_trade.data import (
     DISTANCE_COLUMNS,
     MIRROR_COLUMNS,
     RELEASE,
+    SIDES,
 )
 from gravity_trade.feature_metadata import FEATURE_METADATA
 from gravity_trade.paths import RAW
@@ -311,40 +312,45 @@ def column_overview(raw: pd.DataFrame) -> pd.DataFrame:
     )
 
 
-def distance_measures(raw: pd.DataFrame, data: pd.DataFrame) -> pd.DataFrame:
-    """Compare alternative CEPII distances with dist on the modelling sample.
-
-    Raw distances are matched to prepared rows by exporter, importer and year
-    among existing economies, where each key occurs once.
-
-    Args:
-        raw: Raw CEPII records loaded with the EDA columns.
-        data: Prepared observations returned by clean.
-
-    Returns:
-        For each alternative, the correlation of its log with log dist and the
-        percentage of prepared rows where it is missing, sorted by correlation.
-    """
-    keys = ["iso3_o", "iso3_d", "year"]
-    existing = raw.loc[
-        raw.country_exists_o.eq(1) & raw.country_exists_d.eq(1),
-        [*keys, "dist", *DISTANCE_COLUMNS],
-    ]
-    rows = data[keys].merge(existing, on=keys, how="left", validate="one_to_one")
-    distances = rows[["dist", *DISTANCE_COLUMNS]]
-    logs = np.log(distances.where(distances.gt(0)))
-    return pd.DataFrame(
-        {
-            "correlation": logs[DISTANCE_COLUMNS].corrwith(logs.dist),
-            "missing_pct": 100 * rows[DISTANCE_COLUMNS].isna().mean(),
-        }
-    ).sort_values("correlation", ascending=False)
+def _sides(*names: str) -> dict[str, list[str]]:
+    """Return exporter and importer versions of side-specific columns."""
+    return {
+        side: [f"{name}_{suffix}" for name in names]
+        for side, suffix in (("Exporter", "o"), ("Importer", "d"))
+    }
 
 
-# Categorical concepts that CEPII records in more than one version.
+_SIZE = _sides(
+    "gdp", "gdpcap", "gdp_ppp", "gdpcap_ppp", "gdp_ppp_pwt", "pop", "pop_pwt"
+)
+_START_UP = _sides("entry_cost", "entry_proc", "entry_time", "entry_tp")
+_CODES = _sides("country_id", "iso3", "iso3num")
+_MEMBERSHIP = _sides("gatt", "wto")
+
+# Concepts that CEPII records in more than one column. Numeric concepts are
+# compared with Spearman correlation, categorical ones with Cramér's V.
+CONTINUOUS_CONCEPTS = {
+    "Distance": ["dist", "distcap", *DISTANCE_COLUMNS[1:]],
+    "Exporter size": _SIZE["Exporter"],
+    "Importer size": _SIZE["Importer"],
+    "Exporter start-up costs": _START_UP["Exporter"],
+    "Importer start-up costs": _START_UP["Importer"],
+}
 CONCEPT_GROUPS = {
-    "Colonial ties": ["heg_o", "heg_d", "col_dep", "col_dep_ever", "col45", "comcol"],
-    "Shared polity": ["sibling_ever", "sibling"],
+    "Exporter country codes": _CODES["Exporter"],
+    "Importer country codes": _CODES["Importer"],
+    "Colonial ties": [
+        "heg_o",
+        "heg_d",
+        "col_dep",
+        "col_dep_ever",
+        "col45",
+        "comcol",
+        "col_dep_end_year",
+        "col_dep_end_conflict",
+        "empire",
+    ],
+    "Shared polity": ["sibling_ever", "sibling", "sever_year", "sib_conflict"],
     "Common legal origin": [
         "comleg_posttrans",
         "comleg_pretrans",
@@ -352,32 +358,63 @@ CONCEPT_GROUPS = {
     ],
     "Exporter legal origin": ["legal_new_o", "legal_old_o"],
     "Importer legal origin": ["legal_new_d", "legal_old_d"],
-    "Trade agreements": ["fta_wto", "fta_wto_raw", "rta_type"],
+    "Trade agreements": ["fta_wto", "fta_wto_raw", "rta_type", "rta_coverage"],
     "Common language": ["comlang_off", "comlang_ethno"],
+    "Exporter GATT/WTO membership": _MEMBERSHIP["Exporter"],
+    "Importer GATT/WTO membership": _MEMBERSHIP["Importer"],
 }
+# Other reports of the target flow, shown against it in the mirror-trade figure.
+TARGET_VERSIONS = [*MIRROR_COLUMNS, "manuf_tradeflow_baci"]
+# Source columns that share no concept with another column.
+UNGROUPED = [
+    "year",
+    "contig",
+    "comrelig",
+    "diplo_disagreement",
+    "scaled_sci_2021",
+    *(
+        f"{name}_{side}"
+        for name in (
+            "gmt_offset_2020",
+            "country_exists",
+            "gdp_source",
+            "pop_source",
+            "main_city_source",
+            "eu",
+        )
+        for side in SIDES
+    ),
+]
 
 
 def concept_associations(
     study: pd.DataFrame,
 ) -> tuple[dict[str, pd.DataFrame], pd.DataFrame]:
-    """Compare the versions of each categorical concept on the study population.
+    """Compare the versions of each concept on the study population.
 
-    Every column is treated as a category, so bias-corrected Cramér's V applies
-    to binary flags and to arbitrary codes alike. For a binary pair it equals
-    the absolute correlation.
+    Continuous concepts use Spearman rank correlation. Categorical concepts
+    treat every column as a category and use bias-corrected Cramér's V, which
+    applies to binary flags and arbitrary codes alike; for a binary pair it
+    equals the absolute correlation.
 
     Args:
         study: Rows returned by study_population.
 
     Returns:
-        Cramér's V matrices keyed by concept, and one row per column with its
-        decision, its strongest V with another kept column of the concept, its
-        correlation ratio with log exports and its percent missing.
+        Association matrices keyed by concept, each with its measure in
+        attrs["measure"], and one row per column with its decision, its
+        strongest association with another kept column of the concept, its
+        association with log exports (Spearman or correlation ratio) and its
+        percent missing.
     """
     target = np.log(study[TARGET].to_numpy(dtype=float))
+    matrices, rows = {}, []
+    for group, names in CONTINUOUS_CONCEPTS.items():
+        matrix = study[names].corr(method="spearman")
+        matrix.attrs["measure"] = "Spearman"
+        matrices[group] = matrix
     columns = [name for group in CONCEPT_GROUPS.values() for name in group]
     codes = {name: pd.factorize(study[name].astype("string"))[0] for name in columns}
-    matrices, rows = {}, []
     for group, names in CONCEPT_GROUPS.items():
         matrix = pd.DataFrame(
             [
@@ -387,17 +424,27 @@ def concept_associations(
             index=names,
             columns=names,
         )
+        matrix.attrs["measure"] = "Cramér's V"
         matrices[group] = matrix
+    log_trade = pd.Series(target, index=study.index)
+    for group, matrix in matrices.items():
+        names = list(matrix.columns)
         kept = [name for name in names if FEATURE_DECISIONS[name][1] != _DROP]
+        continuous = group in CONTINUOUS_CONCEPTS
         for name in names:
             others = matrix.loc[name, [k for k in kept if k != name]]
             rows.append(
                 {
                     "concept": group,
                     "column": name,
+                    "measure": matrix.attrs["measure"],
                     "decision": FEATURE_DECISIONS[name][1],
-                    "max_v_with_kept": others.max() if len(others) else np.nan,
-                    "eta_log_trade": _correlation_ratio(codes[name], target),
+                    "max_with_kept": others.max() if len(others) else np.nan,
+                    "log_trade_assoc": (
+                        study[name].corr(log_trade, method="spearman")
+                        if continuous
+                        else _correlation_ratio(codes[name], target)
+                    ),
                     "missing_pct": 100 * study[name].isna().mean(),
                 }
             )

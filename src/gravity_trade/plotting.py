@@ -621,18 +621,19 @@ def association_heatmap(
 def concept_heatmaps(
     matrices: dict[str, pd.DataFrame], decisions: pd.Series, out: Path
 ) -> None:
-    """Draw one Cramér's V heatmap per categorical concept.
+    """Draw one association heatmap per concept.
 
     Args:
-        matrices: Cramér's V matrices keyed by concept, from
-            eda.concept_associations.
+        matrices: Association matrices keyed by concept, from
+            eda.concept_associations; attrs["measure"] names each measure.
         decisions: Modelling decision for each column.
         out: Directory that receives concept_associations.png.
 
     Returns:
         None.
     """
-    fig, axes = plt.subplots(2, 4, figsize=(18, 9))
+    rows = -(-len(matrices) // 4)
+    fig, axes = plt.subplots(rows, 4, figsize=(19, 4.6 * rows), layout="constrained")
     heat = None
     for ax, (group, matrix) in zip(axes.flat, matrices.items(), strict=False):
         values = matrix.to_numpy(dtype=float)
@@ -653,18 +654,16 @@ def concept_heatmaps(
         ax.set_yticks(
             range(len(names)), [f"{n}\n[{decisions[n]}]" for n in names], fontsize=8
         )
-        ax.set_title(group, fontsize=10)
+        ax.set_title(f"{group} ({matrix.attrs.get('measure', '')})", fontsize=10)
     for ax in axes.flat[len(matrices) :]:
         ax.axis("off")
     if heat is not None:
         fig.colorbar(
-            heat, ax=axes.flat[-1], fraction=0.5, label="Bias-corrected Cramér's V"
+            heat, ax=axes, shrink=0.6, label="Spearman or bias-corrected Cramér's V"
         )
     fig.suptitle(
-        "Versions of each categorical concept: association in the study population",
-        fontsize=13,
+        "Versions of each concept: association in the study population", fontsize=13
     )
-    fig.tight_layout()
     fig.savefig(out / "concept_associations.png", dpi=130)
     plt.close(fig)
 
