@@ -18,6 +18,12 @@ LABELS = {
     "log_pop_o_lag": "Exporter population, log, t−1",
     "log_pop_d_lag": "Importer population, log, t−1",
     "log_dist": "Bilateral distance, log km",
+    "tradeflow_baci": "BACI exports, thousand USD",
+    "dist": "Bilateral distance, km",
+    "gdp_o": "Exporter GDP",
+    "gdp_d": "Importer GDP",
+    "pop_o": "Exporter population",
+    "pop_d": "Importer population",
     "remoteness_o": "Exporter remoteness, weighted log km",
     "remoteness_d": "Importer remoteness, weighted log km",
     "diplo_disagreement": "UN voting disagreement",
@@ -566,4 +572,194 @@ def plot_feature_outliers(data: pd.DataFrame, features: list[str], out: Path) ->
         "Logged size and distance distributions · dashed lines at the 1st and 99th percentiles"
     )
     fig.savefig(out / "feature_outliers.png", dpi=180)
+    plt.close(fig)
+
+
+def target_distribution(target: pd.Series, out: Path) -> None:
+    """Plot positive BACI exports in levels and in natural logs.
+
+    Args:
+        target: Raw BACI values; only positive values are plotted.
+        out: Destination directory for the figure.
+
+    Returns:
+        None.
+    """
+    positive = target[target.gt(0)]
+    fig, axes = plt.subplots(1, 2, figsize=(11, 3.8), layout="constrained")
+    axes[0].hist(positive / 1e6, bins=45, color=COLORS[0])
+    axes[0].set(
+        xlabel="Positive BACI exports (USD billions)",
+        ylabel="Rows",
+        yscale="log",
+        title=f"Levels: skewness {positive.skew():.0f}",
+    )
+    axes[1].hist(np.log(positive), bins=45, color=COLORS[0])
+    axes[1].set(
+        xlabel="Natural log of BACI exports (thousand USD)",
+        ylabel="Rows",
+        title=f"Logs: skewness {np.log(positive).skew():.2f}",
+    )
+    fig.suptitle("Exports are extremely right-skewed; the log is close to symmetric")
+    fig.savefig(out / "target_distribution.png", dpi=180)
+    plt.close(fig)
+
+
+def plot_annual_target(annual: pd.DataFrame, out: Path) -> None:
+    """Plot the yearly share of missing BACI and total positive trade.
+
+    Args:
+        annual: Table returned by eda.annual_target.
+        out: Destination directory for the figure.
+
+    Returns:
+        None.
+    """
+    fig, axes = plt.subplots(2, 1, figsize=(9, 5), sharex=True, layout="constrained")
+    axes[0].plot(annual.index, annual.missing_pct, color=COLORS[1], marker="o", ms=3)
+    axes[0].set(
+        ylabel="Missing BACI (%)", title="BACI coverage and total trade by year"
+    )
+    axes[1].plot(
+        annual.index, annual.positive_total / 1e9, color=COLORS[0], marker="o", ms=3
+    )
+    axes[1].set(xlabel="Year", ylabel="Positive trade (USD trillions)")
+    for ax in axes:
+        ax.grid(alpha=0.2)
+    fig.savefig(out / "annual_target.png", dpi=180)
+    plt.close(fig)
+
+
+def missingness_matrix(
+    coverage: pd.DataFrame, out: Path, name: str, title: str
+) -> None:
+    """Plot percent missing for every column in every year.
+
+    Args:
+        coverage: Percent missing with columns in rows and years in columns.
+        out: Destination directory for the figure.
+        name: File stem for the figure.
+        title: Figure title.
+
+    Returns:
+        None.
+    """
+    fig, ax = plt.subplots(
+        figsize=(12, max(4, 0.26 * len(coverage))), layout="constrained"
+    )
+    heat = ax.imshow(coverage, aspect="auto", vmin=0, vmax=100, cmap="cividis")
+    ax.set_xticks(
+        range(len(coverage.columns)), coverage.columns, rotation=90, fontsize=9
+    )
+    ax.set_yticks(range(len(coverage.index)), coverage.index, fontsize=9)
+    ax.set(xlabel="Year", ylabel="CEPII source column", title=title)
+    fig.colorbar(heat, ax=ax, label="Missing observations (%)", shrink=0.6)
+    fig.savefig(out / f"{name}.png", dpi=140)
+    plt.close(fig)
+
+
+def _center_and_scale(values: np.ndarray) -> np.ndarray:
+    """Center values on their median and divide by the interquartile range.
+
+    The standard deviation replaces a zero interquartile range.
+
+    Args:
+        values: Observed values.
+
+    Returns:
+        Standardized values.
+    """
+    q1, median, q3 = np.quantile(values, [0.25, 0.5, 0.75])
+    spread = q3 - q1 if q3 > q1 else values.std()
+    return (values - median) / (spread if spread > 0 else 1)
+
+
+def measurement_densities(frame: pd.DataFrame, columns: list[str], out: Path) -> Path:
+    """Overlay smoothed densities of each column in levels and in signed logs.
+
+    Both curves are centered on their median and scaled by their interquartile
+    range, so their shapes are comparable; the signed log
+    sign(x) * ln(1 + |x|) keeps zeros. The view is zoomed to ±6 units.
+
+    Args:
+        frame: Observations holding the columns.
+        columns: Continuous columns, at most nine.
+        out: Destination directory for the figure.
+
+    Returns:
+        Path of the saved figure.
+    """
+    kernel = np.exp(-0.5 * (np.arange(-8, 9) / 2) ** 2)
+    kernel /= kernel.sum()
+    edges = np.linspace(-10, 10, 201)
+    centers = (edges[:-1] + edges[1:]) / 2
+    rows = int(np.ceil(len(columns) / 3))
+    fig, axes = plt.subplots(
+        rows, 3, figsize=(12, 3.1 * rows), layout="constrained", squeeze=False
+    )
+    for ax, name in zip(axes.flat, columns, strict=False):
+        values = frame[name].dropna().to_numpy(dtype=float)
+        for observed, color, style, legend in (
+            (values, COLORS[0], "-", "Original"),
+            (
+                np.sign(values) * np.log1p(np.abs(values)),
+                COLORS[1],
+                "--",
+                "Signed log1p",
+            ),
+        ):
+            counts, _ = np.histogram(_center_and_scale(observed), bins=edges)
+            density = np.convolve(
+                counts / (len(observed) * (edges[1] - edges[0])), kernel, mode="same"
+            )
+            ax.plot(centers, density, color=color, linestyle=style, label=legend)
+        ax.set(
+            title=label(name),
+            xlabel="Centered and scaled value",
+            ylabel="Density",
+            xlim=(-6, 6),
+            ylim=(0, None),
+        )
+        ax.grid(axis="y", alpha=0.18)
+    for ax in list(axes.flat)[len(columns) :]:
+        ax.set_visible(False)
+    handles, legends = axes.flat[0].get_legend_handles_labels()
+    fig.legend(handles, legends, loc="outside upper center", ncol=2, frameon=False)
+    path = out / "measurement_densities.png"
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+    return path
+
+
+def association_heatmap(
+    matrix: pd.DataFrame,
+    out: Path,
+    name: str,
+    title: str,
+    color_label: str,
+    signed: bool = False,
+) -> None:
+    """Plot a pairwise association matrix, blank where undefined.
+
+    Args:
+        matrix: Pairwise association values.
+        out: Destination directory for the figure.
+        name: File stem for the figure.
+        title: Figure title.
+        color_label: Colour bar label.
+        signed: Use a diverging scale from -1 to 1 instead of 0 to 1.
+
+    Returns:
+        None.
+    """
+    width = 15 if matrix.shape[1] > 25 else 9
+    height = 13 if matrix.shape[0] > 25 else 6
+    fig, ax = plt.subplots(figsize=(width, height), layout="constrained")
+    cmap = plt.get_cmap("RdBu_r" if signed else "viridis").with_extremes(bad="#e5e9ed")
+    heat = ax.imshow(matrix, cmap=cmap, aspect="auto", vmin=-1 if signed else 0, vmax=1)
+    ax.set_xticks(range(matrix.shape[1]), matrix.columns, rotation=90, fontsize=7)
+    ax.set_yticks(range(matrix.shape[0]), matrix.index, fontsize=7)
+    ax.set_title(title)
+    fig.colorbar(heat, ax=ax, label=color_label, shrink=0.8)
+    fig.savefig(out / f"{name}.png", dpi=140)
     plt.close(fig)
