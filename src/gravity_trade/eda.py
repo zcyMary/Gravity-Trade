@@ -481,6 +481,33 @@ def duplicate_counts(raw: pd.DataFrame, data: pd.DataFrame) -> pd.Series:
     ).astype(int)
 
 
+def duplicate_comparison(raw: pd.DataFrame, data: pd.DataFrame) -> pd.DataFrame:
+    """Compare duplicate row and key counts before and after cleaning.
+
+    Args:
+        raw: Loaded observations before cleaning.
+        data: Prepared modelling observations.
+
+    Returns:
+        Duplicate counts by stage. A missing count means the required key
+        fields are unavailable in that stage.
+    """
+    country_ids = ["country_id_o", "country_id_d", "year"]
+    iso3_ids = ["iso3_o", "iso3_d", "year"]
+    counts = {}
+    for label, frame in (("Before cleaning", raw), ("After cleaning", data)):
+        counts[label] = {
+            "Identical rows": frame.duplicated().sum(),
+            "Repeated CEPII country-ID pair-years": (
+                frame.duplicated(country_ids).sum()
+                if set(country_ids) <= set(frame)
+                else pd.NA
+            ),
+            "Repeated ISO3 pair-years": frame.duplicated(iso3_ids).sum(),
+        }
+    return pd.DataFrame(counts, dtype="Int64").rename_axis("Duplicate check")
+
+
 def feature_overview(data: pd.DataFrame) -> pd.DataFrame:
     """Summarise each candidate predictor present in the prepared data.
 
@@ -673,6 +700,41 @@ def frequency_summary(
     return pd.DataFrame.from_dict(rows, orient="index")
 
 
+def frequency_table(
+    frame: pd.DataFrame, columns: pd.Index, *, top: int = 3
+) -> pd.DataFrame:
+    """Show the most frequent values and their counts in separate columns.
+
+    Args:
+        frame: Observations holding the categorical and discrete columns.
+        columns: Columns to summarize.
+        top: Maximum number of observed levels to display per variable.
+
+    Returns:
+        One row per variable, with paired value and count columns for each rank.
+    """
+    if top < 1:
+        raise ValueError("top must be at least one")
+
+    rows = []
+    for name in columns:
+        values = frame[name]
+        counts = values.value_counts()
+        row = {
+            "Variable": name,
+            "Distinct values": len(counts),
+            "Missing rows": values.isna().sum(),
+        }
+        for rank in range(1, top + 1):
+            value = counts.index[rank - 1] if rank <= len(counts) else "—"
+            count = int(counts.iloc[rank - 1]) if rank <= len(counts) else "—"
+            row[f"Value {rank}"] = value
+            row[f"Rows {rank}"] = count
+        row["Other observed rows"] = counts.iloc[top:].sum()
+        rows.append(row)
+    return pd.DataFrame(rows).set_index("Variable")
+
+
 def quality_checks(raw: pd.DataFrame) -> pd.Series:
     """Count duplicate keys and values outside their valid domain.
 
@@ -846,8 +908,21 @@ def _group_trade(values: pd.Series) -> str:
     return f"{len(values):,} | {values.mean():.2f} | {values.median():.2f}"
 
 
+def _trade_statistics(values: pd.Series, label: str) -> dict[str, float | int]:
+    """Return separately named outcome statistics for one group."""
+    return {
+        f"{label}_rows": len(values),
+        f"{label}_mean": values.mean(),
+        f"{label}_median": values.median(),
+    }
+
+
 def binary_associations(
-    frame: pd.DataFrame, outcome: pd.Series, columns: pd.Index
+    frame: pd.DataFrame,
+    outcome: pd.Series,
+    columns: pd.Index,
+    *,
+    expanded: bool = False,
 ) -> pd.DataFrame:
     """Summarize the outcome for each value of every binary flag.
 
@@ -855,6 +930,7 @@ def binary_associations(
         frame: Observations aligned with outcome.
         outcome: Outcome values.
         columns: Binary indicator columns.
+        expanded: Return separate columns for counts, means, and medians.
 
     Returns:
         One row per flag with "rows | mean | median" for 0, 1 and missing,
@@ -863,17 +939,29 @@ def binary_associations(
     rows = {}
     for name in columns:
         x = frame[name]
-        rows[name] = {
-            "0": _group_trade(outcome[x.eq(0)]),
-            "1": _group_trade(outcome[x.eq(1)]),
-            "missing": _group_trade(outcome[x.isna()]),
-            "mean_1_minus_0": outcome[x.eq(1)].mean() - outcome[x.eq(0)].mean(),
+        groups = {
+            "0": outcome[x.eq(0)],
+            "1": outcome[x.eq(1)],
+            "missing": outcome[x.isna()],
         }
+        stats: dict[str, str | int | float] = {}
+        for label, values in groups.items():
+            if expanded:
+                stats.update(_trade_statistics(values, label))
+            else:
+                stats[label] = _group_trade(values)
+        stats["mean_1_minus_0"] = groups["1"].mean() - groups["0"].mean()
+        rows[name] = stats
     return pd.DataFrame.from_dict(rows, orient="index")
 
 
 def nominal_associations(
-    frame: pd.DataFrame, outcome: pd.Series, columns: pd.Index, top: int = 3
+    frame: pd.DataFrame,
+    outcome: pd.Series,
+    columns: pd.Index,
+    top: int = 3,
+    *,
+    expanded: bool = False,
 ) -> pd.DataFrame:
     """Summarize the outcome for the most frequent levels of each category.
 
@@ -882,6 +970,7 @@ def nominal_associations(
         outcome: Outcome values.
         columns: Nominal columns.
         top: Number of most frequent levels to show.
+        expanded: Return separate columns for levels and outcome statistics.
 
     Returns:
         One row per column; each rank cell is "level | rows | mean | median".
@@ -890,14 +979,18 @@ def nominal_associations(
     for name in columns:
         x = frame[name]
         levels = x.value_counts(dropna=True).head(top).index
-        rows[name] = {
-            f"rank_{rank + 1}": (
-                f"{levels[rank]} | {_group_trade(outcome[x.eq(levels[rank])])}"
-                if rank < len(levels)
-                else "—"
-            )
-            for rank in range(top)
-        }
+        stats: dict[str, str | int | float] = {}
+        for rank in range(top):
+            label = f"rank_{rank + 1}"
+            present = rank < len(levels)
+            value = levels[rank] if present else "—"
+            values = outcome[x.eq(value)] if present else outcome.iloc[:0]
+            if expanded:
+                stats[f"{label}_value"] = str(value)
+                stats.update(_trade_statistics(values, label))
+            else:
+                stats[label] = f"{value} | {_group_trade(values)}" if present else "—"
+        rows[name] = stats
     return pd.DataFrame.from_dict(rows, orient="index")
 
 
