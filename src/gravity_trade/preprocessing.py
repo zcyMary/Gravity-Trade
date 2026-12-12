@@ -79,7 +79,8 @@ def lagged_links(raw: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
 def clean(raw: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
     """Clean the raw CEPII frame and return modelling rows plus row counts.
 
-    The input includes 1995 for exact calendar lags. The returned audit counts rows after each filter. Country codes are kept for the pair key.
+    The input includes 1995 for exact calendar lags. The returned audit counts
+    rows after each filter. Country codes are kept for the pair key.
 
     Args:
         raw: Raw CEPII country-pair-year records.
@@ -134,7 +135,7 @@ def validate_prepared(data: pd.DataFrame) -> None:
     """Validate trade amounts, log targets and unique cross-border keys before saving.
 
     Args:
-        data: Input observations in the format described above.
+        data: Prepared observations returned by clean.
 
     Returns:
         None.

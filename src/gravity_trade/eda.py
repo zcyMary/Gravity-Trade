@@ -60,7 +60,8 @@ def reciprocal_trade(data: pd.DataFrame) -> pd.DataFrame:
     present, are averaged on the log scale before requiring both directions.
 
     Args:
-        data: Input observations in the format described above.
+        data: Prepared directed observations with pair_id, year, iso3_o,
+            iso3_d and log_trade.
 
     Returns:
         Pair-year log trade in both directions.
@@ -313,7 +314,14 @@ def column_overview(raw: pd.DataFrame) -> pd.DataFrame:
 
 
 def _sides(*names: str) -> dict[str, list[str]]:
-    """Return exporter and importer versions of side-specific columns."""
+    """Return exporter and importer versions of side-specific columns.
+
+    Args:
+        names: Column stems shared by both sides, such as "gdp".
+
+    Returns:
+        Exporter ("_o") and importer ("_d") column names keyed by side.
+    """
     return {
         side: [f"{name}_{suffix}" for name in names]
         for side, suffix in (("Exporter", "o"), ("Importer", "d"))
@@ -327,8 +335,6 @@ _START_UP = _sides("entry_cost", "entry_proc", "entry_time", "entry_tp")
 _CODES = _sides("country_id", "iso3", "iso3num")
 _MEMBERSHIP = _sides("gatt", "wto")
 
-# Concepts that CEPII records in more than one column. Numeric concepts are
-# compared with Spearman correlation, categorical ones with Cramér's V.
 CONTINUOUS_CONCEPTS = {
     "Distance": ["dist", "distcap", *DISTANCE_COLUMNS[1:]],
     "Exporter size": _SIZE["Exporter"],
@@ -816,8 +822,8 @@ def ordered_associations(
 
     Args:
         frame: Observations aligned with outcome.
-        columns: Numeric or ordered columns.
         outcome: Outcome values, for example log positive trade.
+        columns: Numeric or ordered columns.
 
     Returns:
         Pearson and Spearman correlations and the rows matched per column.
@@ -851,7 +857,16 @@ def _group_trade(values: pd.Series) -> str:
 
 
 def _trade_statistics(values: pd.Series, label: str) -> dict[str, float | int]:
-    """Return separately named outcome statistics for one group."""
+    """Return separately named outcome statistics for one group.
+
+    Args:
+        values: Outcome values in the group.
+        label: Prefix for the returned keys, such as "0" or "rank_1".
+
+    Returns:
+        Row count, mean and median keyed by "<label>_rows", "<label>_mean"
+        and "<label>_median".
+    """
     return {
         f"{label}_rows": len(values),
         f"{label}_mean": values.mean(),
@@ -1271,7 +1286,6 @@ FEATURE_DECISIONS: dict[str, tuple[str, str, str]] = {
     "tradeflow_imf_o": ("trade", _DROP, "Leakage: same-year report of the target."),
     "tradeflow_imf_d": ("trade", _DROP, "Leakage: same-year report of the target."),
 }
-# Kept counterpart used to measure the redundancy of a dropped column.
 # Thresholds applied to every source column, measured on the study population.
 REDUNDANT_SPEARMAN = 0.9
 MAX_MISSING_PCT = 30.0
@@ -1311,7 +1325,7 @@ DEFINITIONAL_RULES = {
     "gdp_source_d": DEFINITION_METADATA,
     "fta_wto_raw": DEFINITION_SUPERSEDED,
 }
-# The kept column that measures the same quantity. gdpcap is gdp / pop, both kept.
+# Kept counterpart used to measure the redundancy of a dropped column.
 COUNTERPARTS = {
     "distcap": "dist",
     "distw_harmonic": "dist",
