@@ -314,7 +314,14 @@ def column_overview(raw: pd.DataFrame) -> pd.DataFrame:
 
 
 def _sides(*names: str) -> dict[str, list[str]]:
-    """Return exporter and importer versions of side-specific columns."""
+    """Return exporter and importer versions of side-specific columns.
+
+    Args:
+        names: Column stems shared by both sides, such as "gdp".
+
+    Returns:
+        Exporter ("_o") and importer ("_d") column names keyed by side.
+    """
     return {
         side: [f"{name}_{suffix}" for name in names]
         for side, suffix in (("Exporter", "o"), ("Importer", "d"))
@@ -815,8 +822,8 @@ def ordered_associations(
 
     Args:
         frame: Observations aligned with outcome.
-        columns: Numeric or ordered columns.
         outcome: Outcome values, for example log positive trade.
+        columns: Numeric or ordered columns.
 
     Returns:
         Pearson and Spearman correlations and the rows matched per column.
@@ -850,7 +857,16 @@ def _group_trade(values: pd.Series) -> str:
 
 
 def _trade_statistics(values: pd.Series, label: str) -> dict[str, float | int]:
-    """Return separately named outcome statistics for one group."""
+    """Return separately named outcome statistics for one group.
+
+    Args:
+        values: Outcome values in the group.
+        label: Prefix for the returned keys, such as "0" or "rank_1".
+
+    Returns:
+        Row count, mean and median keyed by "<label>_rows", "<label>_mean"
+        and "<label>_median".
+    """
     return {
         f"{label}_rows": len(values),
         f"{label}_mean": values.mean(),
