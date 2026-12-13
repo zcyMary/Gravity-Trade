@@ -22,3 +22,9 @@ lgbm:
   stopping_min_delta: 0
   stopping_size: 0.15
   threads: 4
+# Optional check (pixi run --locked design-check): repeat tuning under each design.
+design_check:
+  - name: Five folds
+    folds: 5
+  - name: All training pairs
+    tuning_fraction: 1.0
