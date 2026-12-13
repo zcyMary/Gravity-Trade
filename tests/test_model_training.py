@@ -15,7 +15,7 @@ from gravity_trade.evaluation import score
 from gravity_trade.model_training import split_pairs
 from gravity_trade.models import pipeline
 from gravity_trade.preprocessing import CORE, validate_features
-from gravity_trade.tuning import alpha_extension, estimator_grid
+from gravity_trade.tuning import boundary_extension, estimator_grid
 
 
 def test_glm_grid() -> None:
@@ -41,29 +41,68 @@ def test_full_ratio_grid(monkeypatch: pytest.MonkeyPatch) -> None:
     assert estimator_grid("GLM-linear")["estimator__l1_ratio"] == [0, 0.5, 1]
 
 
+GRID = {
+    "estimator__alpha": [1e-5, 1e-4, 1e-3],
+    "estimator__l1_ratio": [0.0, 0.5, 1.0],
+    "features__spline__basis__n_knots": [5, 10, 20],
+}
+
+
 @pytest.mark.parametrize(
-    ("alpha", "ratio", "expected"),
-    [(1e-5, 0.5, [1e-6]), (1e-5, 1.0, [1e-6]), (1e-4, 0.5, None), (1e-3, 0.0, None)],
+    ("winner", "expected"),
+    [
+        # Every setting inside the grid: no second stage.
+        ((1e-4, 0.5, 10), []),
+        # Only alpha on the lower edge: one decade lower.
+        ((1e-5, 0.5, 10), [(1e-6, 0.5, 10)]),
+        # Only alpha on the upper edge: one decade higher.
+        ((1e-3, 0.5, 10), [(1e-2, 0.5, 10)]),
+        # Knots on either edge continue the doubling, but never go below 2.
+        ((1e-4, 0.5, 5), [(1e-4, 0.5, 2)]),
+        ((1e-4, 0.5, 20), [(1e-4, 0.5, 40)]),
+        # l1_ratio at 0 or 1 is already at its limit, so it never moves.
+        ((1e-4, 0.0, 10), []),
+        ((1e-4, 1.0, 10), []),
+        # Two settings on an edge: every untested combination of both.
+        (
+            (1e-5, 0.5, 20),
+            [(1e-5, 0.5, 40), (1e-6, 0.5, 20), (1e-6, 0.5, 40)],
+        ),
+    ],
+    ids=[
+        "interior",
+        "alpha-low",
+        "alpha-high",
+        "knots-low",
+        "knots-high",
+        "ridge-limit",
+        "lasso-limit",
+        "alpha-and-knots",
+    ],
 )
-def test_alpha_extension(
-    alpha: float,
-    ratio: float,
-    expected: list[float] | None,
-    monkeypatch: pytest.MonkeyPatch,
+def test_boundary_extension(
+    winner: tuple[float, float, int], expected: list[tuple[float, float, int]]
 ) -> None:
-    """Extend only alpha, and only when the winner is the smallest alpha."""
-    monkeypatch.setitem(CONFIG["glm"], "alpha", [1e-5, 1e-4, 1e-3])
-    knots_key = "features__spline__basis__n_knots"
-    grids = alpha_extension(
-        {"estimator__alpha": alpha, "estimator__l1_ratio": ratio, knots_key: 5}
+    """Step outward only for winning settings on a grid edge."""
+    best = dict(zip(GRID, winner, strict=True))
+    grids = boundary_extension(best, GRID)
+    found = [tuple(grid[key][0] for key in GRID) for grid in grids]
+    assert len(found) == len(expected)
+    if expected:
+        np.testing.assert_allclose(sorted(found), sorted(expected))
+
+
+def test_inner_ratio_edge() -> None:
+    """A ratio grid that stops short of 0 or 1 extends to that limit."""
+    grid = {"estimator__alpha": [1e-4, 1e-3], "estimator__l1_ratio": [0.2, 0.8]}
+    best = {"estimator__alpha": 1e-4, "estimator__l1_ratio": 0.8}
+    found = [
+        (item["estimator__alpha"][0], item["estimator__l1_ratio"][0])
+        for item in boundary_extension(best, grid)
+    ]
+    np.testing.assert_allclose(
+        sorted(found), sorted([(1e-5, 0.8), (1e-4, 1.0), (1e-5, 1.0)])
     )
-    if expected is None:
-        assert grids == []
-        return
-    (grid,) = grids
-    assert grid["estimator__alpha"] == pytest.approx(expected)
-    assert grid["estimator__l1_ratio"] == [ratio]
-    assert grid[knots_key] == [5]
 
 
 def test_group_split() -> None:
