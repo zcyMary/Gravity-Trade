@@ -32,7 +32,7 @@ def estimator_grid(name: str = "GLM") -> dict[str, Any]:
     settings = CONFIG["glm"]
     grid = {
         "estimator__alpha": settings["alpha"],
-        "estimator__l1_ratio": settings["l1_ratio"][:1],
+        "estimator__l1_ratio": settings["l1_ratio"],
     }
     if name == "GLM":
         grid["features__spline__basis__n_knots"] = settings["n_knots"]
@@ -56,32 +56,26 @@ def tuning_sample(train: pd.DataFrame) -> pd.DataFrame:
     return train.iloc[selected]
 
 
-def penalty_refinement(best: dict[str, Any]) -> list[dict[str, list[Any]]]:
-    """Build additional candidates at the selected spline size.
+def alpha_extension(best: dict[str, Any]) -> list[dict[str, list[Any]]]:
+    """Extend alpha one decade below the grid when the winner sits on its edge.
+
+    The selected l1_ratio and spline size are kept fixed, so only alpha changes.
 
     Args:
         best: Initial search winner with its estimator parameter names.
 
     Returns:
-        Singleton grids for the untested ratios and, at the lower alpha
-        boundary, one decade below the original grid.
+        A singleton grid one decade below the smallest alpha when that alpha
+        won, otherwise an empty list.
     """
-    settings = CONFIG["glm"]
     alpha_key = "estimator__alpha"
-    ratio_key = "estimator__l1_ratio"
-    alpha = best[alpha_key]
-    candidates = [
-        {**best, ratio_key: ratio}
-        for ratio in dict.fromkeys(settings["l1_ratio"])
-        if ratio != best[ratio_key]
-    ]
-    if alpha == min(settings["alpha"]):
-        candidates.extend(
-            {**best, alpha_key: alpha / 10, ratio_key: ratio}
-            for ratio in dict.fromkeys(settings["l1_ratio"])
-        )
+    if best[alpha_key] != min(CONFIG["glm"]["alpha"]):
+        return []
     return [
-        {key: [value] for key, value in candidate.items()} for candidate in candidates
+        {
+            **{key: [value] for key, value in best.items()},
+            alpha_key: [best[alpha_key] / 10],
+        }
     ]
 
 
@@ -137,15 +131,13 @@ def tune(
         base = pipeline(name, GLM_FEATURES)
         scores = gaussian_cv(base, estimator_grid(name), sample, cv)
         scores["stage"] = "initial"
-        if name == "GLM":
-            initial = scores.loc[scores.mean_test_score.idxmax(), "params"]
-            refinement = penalty_refinement(initial)
-            if refinement:
-                extra = gaussian_cv(base, refinement, sample, cv)
-                scores = pd.concat(
-                    [scores, extra.assign(stage="penalty_refinement")],
-                    ignore_index=True,
-                )
+        initial = scores.loc[scores.mean_test_score.idxmax(), "params"]
+        extension = alpha_extension(initial)
+        if extension:
+            extra = gaussian_cv(base, extension, sample, cv)
+            scores = pd.concat(
+                [scores, extra.assign(stage="alpha_extension")], ignore_index=True
+            )
         # Each GridSearchCV ranks its own candidates. Rank the combined table.
         scores["rank_test_score"] = scores.mean_test_score.rank(
             method="min", ascending=False
