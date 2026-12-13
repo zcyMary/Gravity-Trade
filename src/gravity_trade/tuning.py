@@ -1,5 +1,6 @@
 """Select model settings using only grouped training observations."""
 
+from itertools import product
 from pathlib import Path
 from typing import Any
 
@@ -56,26 +57,67 @@ def tuning_sample(train: pd.DataFrame) -> pd.DataFrame:
     return train.iloc[selected]
 
 
-def alpha_extension(best: dict[str, Any]) -> list[dict[str, list[Any]]]:
-    """Extend alpha one decade below the grid when the winner sits on its edge.
+def outward_step(key: str, edge: Any, neighbour: Any) -> Any:
+    """Return the next value beyond a grid edge, or None when none exists.
 
-    The selected l1_ratio and spline size are kept fixed, so only alpha changes.
+    alpha and n_knots continue the grid's ratio between the edge and its
+    neighbour, so 1e-5 after 1e-4 gives 1e-6 and 20 after 10 gives 40.
+    n_knots stays at least 2, the fewest SplineTransformer accepts.
+    l1_ratio is bounded by 0 (ridge) and 1 (lasso), so an edge below its
+    limit steps to the limit and an edge at the limit has no next value.
+
+    Args:
+        key: Grid-search parameter name.
+        edge: Winning value at the smallest or largest end of the grid.
+        neighbour: The adjacent grid value on the inner side of the edge.
+
+    Returns:
+        The value one step outside the grid, or None.
+    """
+    if key.endswith("l1_ratio"):
+        limit = 0.0 if edge < neighbour else 1.0
+        return None if edge == limit else limit
+    step = edge * edge / neighbour
+    if key.endswith("n_knots"):
+        step = max(2, round(step))
+        return None if step == edge else step
+    return step
+
+
+def boundary_extension(
+    best: dict[str, Any], grid: dict[str, list[Any]]
+) -> list[dict[str, list[Any]]]:
+    """Step one value outward for every winning setting on a grid edge.
+
+    Settings inside the grid keep their winning value. When several settings
+    sit on an edge, every combination of their winning and outward values is
+    tried, so the extension can detect settings that move together.
 
     Args:
         best: Initial search winner with its estimator parameter names.
+        grid: The initial search grid.
 
     Returns:
-        A singleton grid one decade below the smallest alpha when that alpha
-        won, otherwise an empty list.
+        Singleton grids for the untested combinations, or an empty list when
+        no winning setting can move outward.
     """
-    alpha_key = "estimator__alpha"
-    if best[alpha_key] != min(CONFIG["glm"]["alpha"]):
-        return []
+    options: dict[str, list[Any]] = {}
+    for key, values in grid.items():
+        ordered = sorted(set(values))
+        if len(ordered) < 2 or best[key] not in (ordered[0], ordered[-1]):
+            continue
+        neighbour = ordered[1] if best[key] == ordered[0] else ordered[-2]
+        outward = outward_step(key, best[key], neighbour)
+        if outward is not None:
+            options[key] = [best[key], outward]
+    winner = tuple(best[key] for key in options)
     return [
         {
             **{key: [value] for key, value in best.items()},
-            alpha_key: [best[alpha_key] / 10],
+            **{key: [value] for key, value in zip(options, combination, strict=True)},
         }
+        for combination in product(*options.values())
+        if combination != winner
     ]
 
 
@@ -129,14 +171,15 @@ def tune(
     cv = GroupKFold(CONFIG["folds"], shuffle=True, random_state=SEED)
     if name in {"GLM", "GLM-linear"}:
         base = pipeline(name, GLM_FEATURES)
-        scores = gaussian_cv(base, estimator_grid(name), sample, cv)
+        grid = estimator_grid(name)
+        scores = gaussian_cv(base, grid, sample, cv)
         scores["stage"] = "initial"
         initial = scores.loc[scores.mean_test_score.idxmax(), "params"]
-        extension = alpha_extension(initial)
+        extension = boundary_extension(initial, grid)
         if extension:
             extra = gaussian_cv(base, extension, sample, cv)
             scores = pd.concat(
-                [scores, extra.assign(stage="alpha_extension")], ignore_index=True
+                [scores, extra.assign(stage="boundary_extension")], ignore_index=True
             )
         # Each GridSearchCV ranks its own candidates. Rank the combined table.
         scores["rank_test_score"] = scores.mean_test_score.rank(
