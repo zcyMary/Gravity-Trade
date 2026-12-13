@@ -7,8 +7,8 @@ bootstrap_repeats: 1000
 diagnostic_sample: 8000
 glm:
   alpha: [0.00001, 0.0001, 0.001]
-  # The first ratio is used for the initial search and the linear comparison.
-  l1_ratio: [0.7, 0.1]
+  # 0 is ridge, 1 is lasso. All ratios enter the first grid.
+  l1_ratio: [0, 0.5, 1]
   n_knots: [5, 10, 20]
 lgbm:
   trials: 20
