@@ -36,6 +36,7 @@ def test_exact_lags_and_symmetric_group() -> None:
 
 def test_prepared_data_respects_validation_contract() -> None:
     """Accept the clean panel and reject invalid targets or duplicate directed keys."""
+    from gravity_trade.model_training import split_pairs
     from gravity_trade.preprocessing import validate_prepared
 
     rows = []
@@ -62,6 +63,8 @@ def test_prepared_data_respects_validation_contract() -> None:
     assert data.year.between(1996, 2020).all()
     assert data.log_trade.notna().all()
     assert data.iso3_o.ne(data.iso3_d).all()
+    train, holdout = split_pairs(data)
+    assert set(train.pair_id).isdisjoint(holdout.pair_id)
     with pytest.raises(ValueError, match="finite trade"):
         validate_prepared(data.assign(log_trade=float("nan")))
     with pytest.raises(ValueError, match="log_trade must equal"):
