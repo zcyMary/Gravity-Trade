@@ -1,4 +1,4 @@
-"""Definitions for the variables in the prepared modelling data."""
+"""Definitions for prepared variables and train-fitted remoteness inputs."""
 
 # Each tuple gives the definition, unit, CEPII V202211 fields, and construction.
 FEATURE_METADATA = {
@@ -12,13 +12,13 @@ FEATURE_METADATA = {
         "Exporter ISO3 identifier",
         "ISO3 code",
         "iso3_o",
-        "Retain the source code for the undirected pair key and country-level summaries.",
+        "Retain the source code for the pair key, LightGBM remoteness and GLM country effects.",
     ),
     "iso3_d": (
         "Importer ISO3 identifier",
         "ISO3 code",
         "iso3_d",
-        "Retain the source code for the undirected pair key and country-level summaries.",
+        "Retain the source code for the pair key, LightGBM remoteness and GLM country effects.",
     ),
     "tradeflow_baci": (
         "Observed positive bilateral merchandise exports",
@@ -141,7 +141,7 @@ FEATURE_METADATA = {
         "Retain the source index; flag missing values in the pipeline.",
     ),
 }
-for side, role in (("o", "Exporter"), ("d", "Importer")):
+for side, role, partner in (("o", "Exporter", "d"), ("d", "Importer", "o")):
     FEATURE_METADATA.update(
         {
             f"log_gdp_{side}_lag": (
@@ -167,6 +167,12 @@ for side, role in (("o", "Exporter"), ("d", "Importer")):
                 "category code",
                 f"legal_old_{side}",
                 "Retain source code; encode a missing origin as unknown.",
+            ),
+            f"remoteness_{side}": (
+                f"{role} economic remoteness from trading partners",
+                "GDP-weighted natural log of km",
+                f"iso3_{side}, dist, gdp_{partner}, year",
+                "Fit a partner lagged-GDP-weighted mean of log distances on training links; use the training median for unseen codes.",
             ),
             **{
                 f"{membership}_{side}": (

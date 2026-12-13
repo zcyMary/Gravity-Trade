@@ -14,7 +14,7 @@ def project_root() -> Path:
         None.
 
     Returns:
-        Absolute checkout directory containing pixi.toml.
+        Absolute checkout directory containing config.yaml and pixi.toml.
     """
     override = os.getenv("GRAVITY_PROJECT_ROOT")
     locations = (
@@ -23,7 +23,7 @@ def project_root() -> Path:
         else [*Path(__file__).resolve().parents, Path.cwd(), *Path.cwd().parents]
     )
     for location in locations:
-        if (location / "pixi.toml").is_file():
+        if (location / "config.yaml").is_file() and (location / "pixi.toml").is_file():
             return location
     raise FileNotFoundError("Gravity project root not found. Set GRAVITY_PROJECT_ROOT.")
 

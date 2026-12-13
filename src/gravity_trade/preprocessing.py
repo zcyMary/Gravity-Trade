@@ -1,4 +1,4 @@
-"""Build the intensive-margin sample of positive bilateral exports."""
+"""Build the intensive-margin sample and an auditable feature allowlist."""
 
 from pathlib import Path
 
@@ -13,9 +13,13 @@ CORE = ["log_gdp_o_lag", "log_gdp_d_lag", "log_dist"]
 LEGAL_ORIGINS = ["legal_new_o", "legal_new_d", "legal_old_o", "legal_old_d"]
 LINKS = [*GEOGRAPHY, "time_gap", *LEGAL_ORIGINS]
 POLICIES = POLICY
+MULTILATERAL = ["remoteness_o", "remoteness_d"]
 CONTEXT = ["year", "log_pop_o_lag", "log_pop_d_lag"]
 FEATURES = CORE + LINKS + POLICIES + CONTEXT
-CATEGORICAL = ["iso3_o", "iso3_d", *LEGAL_ORIGINS]
+COUNTRY_EFFECTS = ["iso3_o", "iso3_d"]
+LGBM_FEATURES = FEATURES + MULTILATERAL
+GLM_FEATURES = FEATURES + COUNTRY_EFFECTS
+CATEGORICAL = [*COUNTRY_EFFECTS, *LEGAL_ORIGINS]
 
 
 def lagged_links(raw: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
@@ -80,7 +84,8 @@ def clean(raw: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
     """Clean the raw CEPII frame and return modelling rows plus row counts.
 
     The input includes 1995 for exact calendar lags. The returned audit counts
-    rows after each filter. Country codes are kept for the pair key.
+    rows after each filter. Country codes remain available for the pair key,
+    fold-local remoteness and the GLM country fixed effects.
 
     Args:
         raw: Raw CEPII country-pair-year records.
@@ -100,34 +105,54 @@ def clean(raw: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
     )
     for category in CATEGORICAL:
         data[category] = data[category].astype("string").fillna("unknown").astype(str)
-    columns = [
-        "pair_id",
-        "tradeflow_baci",
-        "log_trade",
-        "iso3_o",
-        "iso3_d",
-        *FEATURES,
-    ]
+    validate_features(FEATURES)
+    columns = ["pair_id", "tradeflow_baci", "log_trade", "iso3_o", "iso3_d", *FEATURES]
     return data[columns], pd.Series(counts)
 
 
+def validate_features(features: list[str], *, model_name: str | None = None) -> None:
+    """Raise when model inputs fall outside the prediction feature allowlist.
+
+    Args:
+        features: Names of the predictors a model asks for.
+        model_name: Pipeline requesting the features, if known. The GLMs use
+            country fixed effects in place of remoteness.
+
+    Returns:
+        None.
+    """
+    allowed = GLM_FEATURES if model_name in {"GLM", "GLM-linear"} else LGBM_FEATURES
+    leaked = {
+        name
+        for name in features
+        if name in {"pair_id", "log_trade", "scaled_sci_2021"}
+        or name.startswith(("tradeflow", "manuf_", "gdp_source", "country_"))
+    }
+    forbidden = leaked | (set(features) - set(allowed))
+    if forbidden:
+        raise ValueError(f"Unexpected or leaking predictors: {sorted(forbidden)}")
+
+
 def feature_dictionary(data: pd.DataFrame) -> pd.DataFrame:
-    """Describe every prepared variable in a data dictionary.
+    """Describe prepared variables and train-fitted inputs in a data dictionary.
 
     Args:
         data: Prepared observations returned by clean.
 
     Returns:
-        One metadata row per prepared variable.
+        One metadata row per prepared variable or fold-derived feature.
     """
-    names = list(data.columns)
+    names = [*data.columns, *(name for name in MULTILATERAL if name not in data)]
     metadata = pd.DataFrame.from_dict(
         {name: FEATURE_METADATA[name] for name in names},
         orient="index",
         columns=["definition", "unit", "source_fields", "construction"],
     )
-    metadata["dtype"] = data.dtypes.astype(str)
-    metadata["missing_share"] = data.isna().mean()
+    metadata["dtype"] = data.dtypes.astype(str).reindex(names, fill_value="float64")
+    metadata["missing_share"] = data.isna().mean().reindex(names)
+    metadata["stage"] = [
+        "training fold" if name in MULTILATERAL else "prepared" for name in names
+    ]
     return metadata
 
 
