@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from gravity_trade.paths import RESULTS, ROOT
+from gravity_trade.paths import RESULTS
 
 
 def log_run(out: Path = RESULTS) -> str:
@@ -20,6 +20,7 @@ def log_run(out: Path = RESULTS) -> str:
     """
     from mlflow import MlflowClient
 
+    manifest = json.loads((out / "run_manifest.json").read_text(encoding="utf-8"))
     design = json.loads((out / "design.json").read_text(encoding="utf-8"))
     scores = pd.read_csv(out / "metrics.csv")
     artifact_root = out / "mlflow_artifacts"
@@ -37,6 +38,13 @@ def log_run(out: Path = RESULTS) -> str:
     run_id = client.create_run(experiment_id).info.run_id
     try:
         client.log_param(run_id, "seed", design["seed"])
+        if manifest["source_revision"]:
+            client.log_param(run_id, "source_revision", manifest["source_revision"])
+        client.log_metric(
+            run_id,
+            "training_evaluation_seconds",
+            manifest["training_evaluation_seconds"],
+        )
         client.log_param(run_id, "split_method", design["split_method"])
         for name, selected in design["chosen"].items():
             for key, value in selected["parameters"].items():
@@ -48,6 +56,7 @@ def log_run(out: Path = RESULTS) -> str:
                     client.log_metric(run_id, f"{name}.{key}", value)
         for filename in (
             "design.json",
+            "run_manifest.json",
             "metrics.csv",
             "cv_glm.csv",
             "cv_lgbm.csv",
@@ -57,7 +66,6 @@ def log_run(out: Path = RESULTS) -> str:
             "shap_beeswarm.png",
         ):
             client.log_artifact(run_id, str(out / filename))
-        client.log_artifact(run_id, str(ROOT / "config.yaml"))
     except Exception:
         client.set_terminated(run_id, status="FAILED")
         raise

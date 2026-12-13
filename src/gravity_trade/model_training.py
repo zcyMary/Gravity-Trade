@@ -1,8 +1,10 @@
 """Train and evaluate the predeclared gravity experiment."""
 
 import json
+import subprocess
 from concurrent.futures import ThreadPoolExecutor
-from hashlib import md5
+from datetime import UTC, datetime
+from hashlib import file_digest, md5
 from pathlib import Path
 from time import perf_counter
 from typing import Any
@@ -17,7 +19,7 @@ from gravity_trade.config import CONFIG, SEED
 from gravity_trade.evaluation import diagnostics, score
 from gravity_trade.model_checks import learning_curve, validate_dalex_pdp
 from gravity_trade.models import pipeline
-from gravity_trade.paths import PREPARED, RESULTS
+from gravity_trade.paths import PREPARED, RESULTS, ROOT
 from gravity_trade.preprocessing import (
     CATEGORICAL,
     CONTEXT,
@@ -280,6 +282,34 @@ def alternative_models(
     ).to_csv(out / "ppml.csv", index=False)
 
 
+def source_revision(root: Path) -> tuple[str | None, bool | None]:
+    """Read Git provenance or the revision embedded in an exported source package.
+
+    Args:
+        root: Project directory.
+
+    Returns:
+        Source revision and whether the Git working tree contained tracked edits.
+    """
+    if (root / ".git").exists():
+        try:
+            revision = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=root, text=True
+            ).strip()
+            status = subprocess.check_output(
+                ["git", "status", "--porcelain", "--untracked-files=no"],
+                cwd=root,
+                text=True,
+            )
+        except (OSError, subprocess.CalledProcessError):
+            return None, None
+        return revision, bool(status.strip())
+    exported = root / "SOURCE_REVISION"
+    return (
+        exported.read_text(encoding="utf-8").strip() if exported.is_file() else None
+    ), None
+
+
 def main() -> None:
     """Run primary, diagnostic and robustness evaluations from the prepared data.
 
@@ -290,8 +320,14 @@ def main() -> None:
         None.
     """
     started = perf_counter()
-    data = pd.read_parquet(PREPARED)
+    started_at = datetime.now(UTC)
+    revision, dirty = source_revision(ROOT)
+    with PREPARED.open("rb") as prepared:
+        data_sha256 = file_digest(prepared, "sha256").hexdigest()
     RESULTS.mkdir(parents=True, exist_ok=True)
+    manifest = RESULTS / "run_manifest.json"
+    manifest.unlink(missing_ok=True)
+    data = pd.read_parquet(PREPARED)
     train, test = split_pairs(data)
     fitted, chosen = fit_primary(train, RESULTS)
     predictions = baselines(train, test) | {
@@ -357,10 +393,20 @@ def main() -> None:
         f"Learning curve and DALEX check: {perf_counter() - phase:.1f} seconds",
         flush=True,
     )
-    print(
-        f"Total training and evaluation: {perf_counter() - started:.1f} seconds",
-        flush=True,
-    )
+    elapsed = perf_counter() - started
+    metadata = {
+        "started_at_utc": started_at.isoformat(),
+        "finished_at_utc": datetime.now(UTC).isoformat(),
+        "training_evaluation_seconds": elapsed,
+        "source_revision": revision,
+        "tracked_files_modified": dirty,
+        "prepared_data_sha256": data_sha256,
+        "config": CONFIG,
+    }
+    pending = manifest.with_suffix(".tmp")
+    pending.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+    pending.replace(manifest)
+    print(f"Total training and evaluation: {elapsed:.1f} seconds", flush=True)
 
 
 if __name__ == "__main__":
