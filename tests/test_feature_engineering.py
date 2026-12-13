@@ -34,6 +34,36 @@ def test_mapping(links: pd.DataFrame, country: str, expected: float) -> None:
     assert result.remoteness_o.to_numpy() == pytest.approx([expected] * len(links))
 
 
+BASE = {"AAA": 3.5, "BBB": 2.0, "CCC": 4.0}
+
+
+@pytest.mark.parametrize(
+    ("extra", "expected"),
+    [
+        # BBB -> AAA repeats the AAA-BBB link seen from the other side.
+        (("BBB", "AAA", 2.0, 0.0, 0.0), BASE),
+        # A missing partner GDP drops only the direction that needs it.
+        (("AAA", "DDD", 10.0, 0.0, np.nan), {**BASE, "DDD": 10.0}),
+        # A missing distance drops the link in both directions.
+        (("AAA", "EEE", np.nan, 0.0, 0.0), BASE),
+    ],
+    ids=["reverse-duplicate", "missing-gdp", "missing-distance"],
+)
+def test_link_cleaning(
+    links: pd.DataFrame,
+    extra: tuple[str, str, float, float, float],
+    expected: dict[str, float],
+) -> None:
+    """Count each link once and ignore links with missing inputs."""
+    row = pd.DataFrame(
+        [extra],
+        columns=["iso3_o", "iso3_d", "log_dist", "log_gdp_o_lag", "log_gdp_d_lag"],
+    ).assign(year=2020)
+    data = pd.concat([links, row], ignore_index=True)
+    mapping = RemotenessTransformer().fit(data).mapping_
+    assert mapping.to_dict() == pytest.approx(expected)
+
+
 def test_train_only(links: pd.DataFrame) -> None:
     """Changing prediction rows leaves the training mapping intact."""
     transformer = RemotenessTransformer().fit(links)
