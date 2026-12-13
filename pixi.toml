@@ -33,6 +33,7 @@ pre-commit = "*"
 [tasks]
 prepare = "gravity-prepare"
 train = "gravity-train"
+design-check = "python -m gravity_trade.design_check"
 test = "pytest -q"
 notebook = "jupyter lab"
 
