@@ -15,7 +15,7 @@ from gravity_trade.evaluation import score
 from gravity_trade.model_training import split_pairs
 from gravity_trade.models import pipeline
 from gravity_trade.preprocessing import CORE, validate_features
-from gravity_trade.tuning import estimator_grid, penalty_refinement
+from gravity_trade.tuning import alpha_extension, estimator_grid
 
 
 def test_glm_grid() -> None:
@@ -34,28 +34,36 @@ def test_glm_grid() -> None:
     assert np.isfinite(search.best_score_)
 
 
+def test_full_ratio_grid(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Search every configured l1_ratio in the first stage."""
+    monkeypatch.setitem(CONFIG["glm"], "l1_ratio", [0, 0.5, 1])
+    assert estimator_grid()["estimator__l1_ratio"] == [0, 0.5, 1]
+    assert estimator_grid("GLM-linear")["estimator__l1_ratio"] == [0, 0.5, 1]
+
+
 @pytest.mark.parametrize(
-    ("alpha", "expected"),
-    [
-        (1e-5, [(1e-5, 0.1), (1e-6, 0.7), (1e-6, 0.1)]),
-        (1e-4, [(1e-4, 0.1)]),
-    ],
+    ("alpha", "ratio", "expected"),
+    [(1e-5, 0.5, [1e-6]), (1e-5, 1.0, [1e-6]), (1e-4, 0.5, None), (1e-3, 0.0, None)],
 )
-def test_penalty_refinement(
-    alpha: float, expected: list[tuple[float, float]], monkeypatch: pytest.MonkeyPatch
+def test_alpha_extension(
+    alpha: float,
+    ratio: float,
+    expected: list[float] | None,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Keep knots fixed, reuse the winner, and expand only at the lower edge."""
+    """Extend only alpha, and only when the winner is the smallest alpha."""
     monkeypatch.setitem(CONFIG["glm"], "alpha", [1e-5, 1e-4, 1e-3])
-    monkeypatch.setitem(CONFIG["glm"], "l1_ratio", [0.7, 0.1])
     knots_key = "features__spline__basis__n_knots"
-    grids = penalty_refinement(
-        {"estimator__alpha": alpha, "estimator__l1_ratio": 0.7, knots_key: 5}
+    grids = alpha_extension(
+        {"estimator__alpha": alpha, "estimator__l1_ratio": ratio, knots_key: 5}
     )
-    assert len(grids) == len(expected)
-    for grid, (strength, ratio) in zip(grids, expected, strict=True):
-        assert grid["estimator__alpha"] == pytest.approx([strength])
-        assert grid["estimator__l1_ratio"] == [ratio]
-        assert grid[knots_key] == [5]
+    if expected is None:
+        assert grids == []
+        return
+    (grid,) = grids
+    assert grid["estimator__alpha"] == pytest.approx(expected)
+    assert grid["estimator__l1_ratio"] == [ratio]
+    assert grid[knots_key] == [5]
 
 
 def test_group_split() -> None:
