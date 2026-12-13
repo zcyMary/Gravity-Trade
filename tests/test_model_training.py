@@ -10,11 +10,12 @@ import pytest
 from glum import GeneralizedLinearRegressor
 from sklearn.model_selection import GridSearchCV, GroupKFold
 
+from gravity_trade.config import CONFIG
 from gravity_trade.evaluation import score
 from gravity_trade.model_training import split_pairs
 from gravity_trade.models import pipeline
 from gravity_trade.preprocessing import CORE, validate_features
-from gravity_trade.tuning import estimator_grid
+from gravity_trade.tuning import estimator_grid, penalty_refinement
 
 
 def test_glm_grid() -> None:
@@ -31,6 +32,30 @@ def test_glm_grid() -> None:
     ).fit(inputs, outcome, groups=groups)
     assert isinstance(search.best_estimator_[-1], GeneralizedLinearRegressor)
     assert np.isfinite(search.best_score_)
+
+
+@pytest.mark.parametrize(
+    ("alpha", "expected"),
+    [
+        (1e-5, [(1e-5, 0.1), (1e-6, 0.7), (1e-6, 0.1)]),
+        (1e-4, [(1e-4, 0.1)]),
+    ],
+)
+def test_penalty_refinement(
+    alpha: float, expected: list[tuple[float, float]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep knots fixed, reuse the winner, and expand only at the lower edge."""
+    monkeypatch.setitem(CONFIG["glm"], "alpha", [1e-5, 1e-4, 1e-3])
+    monkeypatch.setitem(CONFIG["glm"], "l1_ratio", [0.7, 0.1])
+    knots_key = "features__spline__basis__n_knots"
+    grids = penalty_refinement(
+        {"estimator__alpha": alpha, "estimator__l1_ratio": 0.7, knots_key: 5}
+    )
+    assert len(grids) == len(expected)
+    for grid, (strength, ratio) in zip(grids, expected, strict=True):
+        assert grid["estimator__alpha"] == pytest.approx([strength])
+        assert grid["estimator__l1_ratio"] == [ratio]
+        assert grid[knots_key] == [5]
 
 
 def test_group_split() -> None:

@@ -29,13 +29,13 @@ def estimator_grid(name: str = "GLM") -> dict[str, Any]:
     Returns:
         Grid-search dimension names and candidate values.
     """
+    settings = CONFIG["glm"]
     grid = {
-        f"estimator__{key}": values
-        for key, values in CONFIG["glm"].items()
-        if key != "n_knots"
+        "estimator__alpha": settings["alpha"],
+        "estimator__l1_ratio": settings["l1_ratio"][:1],
     }
     if name == "GLM":
-        grid["features__spline__basis__n_knots"] = CONFIG["glm"]["n_knots"]
+        grid["features__spline__basis__n_knots"] = settings["n_knots"]
     return grid
 
 
@@ -54,6 +54,64 @@ def tuning_sample(train: pd.DataFrame) -> pd.DataFrame:
     splitter = GroupShuffleSplit(n_splits=1, train_size=fraction, random_state=SEED)
     selected, _ = next(splitter.split(train, groups=train.pair_id))
     return train.iloc[selected]
+
+
+def penalty_refinement(best: dict[str, Any]) -> list[dict[str, list[Any]]]:
+    """Build additional candidates at the selected spline size.
+
+    Args:
+        best: Initial search winner with its estimator parameter names.
+
+    Returns:
+        Singleton grids for the untested ratios and, at the lower alpha
+        boundary, one decade below the original grid.
+    """
+    settings = CONFIG["glm"]
+    alpha_key = "estimator__alpha"
+    ratio_key = "estimator__l1_ratio"
+    alpha = best[alpha_key]
+    candidates = [
+        {**best, ratio_key: ratio}
+        for ratio in dict.fromkeys(settings["l1_ratio"])
+        if ratio != best[ratio_key]
+    ]
+    if alpha == min(settings["alpha"]):
+        candidates.extend(
+            {**best, alpha_key: alpha / 10, ratio_key: ratio}
+            for ratio in dict.fromkeys(settings["l1_ratio"])
+        )
+    return [
+        {key: [value] for key, value in candidate.items()} for candidate in candidates
+    ]
+
+
+def gaussian_cv(
+    base: Pipeline,
+    grid: dict[str, Any] | list[dict[str, list[Any]]],
+    sample: pd.DataFrame,
+    cv: GroupKFold,
+) -> pd.DataFrame:
+    """Score Gaussian candidates on the same grouped training folds.
+
+    Args:
+        base: Unfitted model pipeline.
+        grid: Candidate settings in GridSearchCV format.
+        sample: Training observations used for tuning.
+        cv: Deterministically seeded country-pair splitter.
+
+    Returns:
+        Per-candidate results, including all fold scores.
+    """
+    search = GridSearchCV(
+        base,
+        grid,
+        cv=cv,
+        scoring="neg_mean_squared_error",
+        error_score="raise",
+        refit=False,
+    )
+    search.fit(sample, sample.log_trade, groups=sample.pair_id)
+    return pd.DataFrame(search.cv_results_)
 
 
 def tune(
@@ -77,24 +135,32 @@ def tune(
     cv = GroupKFold(CONFIG["folds"], shuffle=True, random_state=SEED)
     if name in {"GLM", "GLM-linear"}:
         base = pipeline(name, GLM_FEATURES)
-        search = GridSearchCV(
-            base,
-            estimator_grid(name),
-            cv=cv,
-            scoring="neg_mean_squared_error",
-            error_score="raise",
-            refit=False,
-        )
-        search.fit(sample, sample.log_trade, groups=sample.pair_id)
-        pd.DataFrame(search.cv_results_).to_csv(csv_path, index=False)
+        scores = gaussian_cv(base, estimator_grid(name), sample, cv)
+        scores["stage"] = "initial"
+        if name == "GLM":
+            initial = scores.loc[scores.mean_test_score.idxmax(), "params"]
+            refinement = penalty_refinement(initial)
+            if refinement:
+                extra = gaussian_cv(base, refinement, sample, cv)
+                scores = pd.concat(
+                    [scores, extra.assign(stage="penalty_refinement")],
+                    ignore_index=True,
+                )
+        # Each GridSearchCV ranks its own candidates. Rank the combined table.
+        scores["rank_test_score"] = scores.mean_test_score.rank(
+            method="min", ascending=False
+        ).astype(int)
+        scores.to_csv(csv_path, index=False)
+        winner = scores.loc[scores.mean_test_score.idxmax()]
+        best_params = winner["params"]
         params = {
             key.removeprefix("estimator__").removeprefix(
                 "features__spline__basis__"
             ): value
-            for key, value in search.best_params_.items()
+            for key, value in best_params.items()
         }
-        fitted = base.set_params(**search.best_params_).fit(train, train.log_trade)
-        selection = {"parameters": params, "cv_mse": float(-search.best_score_)}
+        fitted = base.set_params(**best_params).fit(train, train.log_trade)
+        selection = {"parameters": params, "cv_mse": float(-winner["mean_test_score"])}
     else:
         fitted, selection = tune_trees(sample, csv_path, cv, train)
     selection.update(
