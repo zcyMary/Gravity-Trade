@@ -19,6 +19,11 @@ from gravity_trade.preprocessing import (
     validate_features,
 )
 
+SPLINE_DEGREE = 3  # cubic spline basis for the GLM's numeric inputs
+GLM_TOLERANCE = 0.001  # gradient tolerance at which the Gaussian GLM stops
+PPML_ALPHA = 0.01  # ridge penalty that keeps the PPML check well conditioned
+PPML_MAX_ITER = 500  # iteration cap for the PPML check
+
 
 def pipeline(
     name: str,
@@ -103,7 +108,7 @@ def pipeline(
                             SplineTransformer(
                                 n_knots=n_knots,
                                 knots="quantile",
-                                degree=3,
+                                degree=SPLINE_DEGREE,
                                 include_bias=False,
                             ),
                         ),
@@ -147,11 +152,11 @@ def pipeline(
         estimator = LinearRegression()
     elif name == "PPML":
         estimator = GeneralizedLinearRegressor(
-            family="poisson", alpha=0.01, max_iter=500
+            family="poisson", alpha=PPML_ALPHA, max_iter=PPML_MAX_ITER
         )
     else:
         estimator = GeneralizedLinearRegressor(
-            family="normal", gradient_tol=0.001, **params
+            family="normal", gradient_tol=GLM_TOLERANCE, **params
         )
     remoteness = (
         RemotenessTransformer() if set(features) & set(MULTILATERAL) else "passthrough"
