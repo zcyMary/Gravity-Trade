@@ -121,3 +121,25 @@ def test_calibration_and_ale_figures(tmp_path: Path) -> None:
     plot_ale(tmp_path)
     assert (tmp_path / "calibration.png").stat().st_size > 0
     assert (tmp_path / "ale.png").stat().st_size > 0
+
+
+def test_grouped_errors_draws_year_errors(tmp_path: Path) -> None:
+    """Save the subgroup tables, the bootstrap interval and the year figure."""
+    from gravity_trade.evaluation import grouped_errors
+
+    rng = np.random.default_rng(0)
+    rows = 60
+    combined = pd.DataFrame(
+        {
+            "pair": np.repeat(np.arange(12), 5),
+            "year": np.tile(np.arange(2000, 2005), 12),
+            "distance": rng.normal(8, 1, rows),
+            "gdp": rng.normal(17, 2, rows),
+            "actual": rng.normal(5, 2, rows),
+        }
+    )
+    combined["GLM"] = combined.actual + rng.normal(0, 1, rows)
+    combined["LGBM"] = combined.actual + rng.normal(0, 0.5, rows)
+    grouped_errors(combined, tmp_path, rng)
+    for name in ("errors_year.csv", "bootstrap.csv", "year_errors.png"):
+        assert (tmp_path / name).stat().st_size > 0
