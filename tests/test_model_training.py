@@ -41,7 +41,7 @@ def test_full_ratio_grid(monkeypatch: pytest.MonkeyPatch) -> None:
     assert estimator_grid("GLM-linear")["estimator__l1_ratio"] == [0, 0.5, 1]
 
 
-GRID = {
+GRID: dict[str, list[float]] = {
     "estimator__alpha": [1e-5, 1e-4, 1e-3],
     "estimator__l1_ratio": [0.0, 0.5, 1.0],
     "features__spline__basis__n_knots": [5, 10, 20],
@@ -217,6 +217,7 @@ def test_tree_search_uses_grouped_early_stopping(
     np.testing.assert_array_equal(repeated_model.predict(data), model.predict(data))
 
     def prune_second_trial(trial: optuna.Trial) -> bool:
+        """Prune only the second Optuna trial, after its first fold."""
         return trial.number == 1
 
     monkeypatch.setattr(optuna.Trial, "should_prune", prune_second_trial)
@@ -259,21 +260,28 @@ def test_temporal_sensitivity_refits_without_tuning(
     fits: list[tuple[str, int, object]] = []
 
     class FixedModel:
+        """Stand-in pipeline that records each fit instead of training."""
+
         def __init__(self, name: str, alpha: object) -> None:
+            """Store the model name and the alpha it was built with."""
             self.name = name
             self.alpha = alpha
 
-        def fit(self, x: pd.DataFrame, y: pd.Series):
+        def fit(self, x: pd.DataFrame, y: pd.Series) -> "FixedModel":
+            """Record the model name, last training year and alpha."""
             fits.append((self.name, int(x.year.max()), self.alpha))
             return self
 
         def predict(self, x: pd.DataFrame) -> np.ndarray:
+            """Return zero predictions, one per row."""
             return np.zeros(len(x))
 
     def pipeline_stub(name: str, features: list[str], **params: object) -> FixedModel:
+        """Build a FixedModel in place of a real pipeline."""
         return FixedModel(name, params["alpha"])
 
     def reject_tuning(*args: object) -> None:
+        """Fail the test if the sensitivity check tries to tune."""
         raise AssertionError("Sensitivity checks must not tune hyperparameters")
 
     monkeypatch.setattr(model_training, "pipeline", pipeline_stub)

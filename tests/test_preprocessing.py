@@ -14,7 +14,7 @@ def test_exact_lags_and_symmetric_group() -> None:
     rows = []
     for year in (1995, 1996, 1998):
         for origin, dest in (("AAA", "BBB"), ("BBB", "AAA")):
-            row = dict.fromkeys(COLUMNS, 1.0)
+            row: dict[str, object] = dict.fromkeys(COLUMNS, 1.0)
             row.update(
                 year=year,
                 iso3_o=origin,
@@ -48,7 +48,7 @@ def test_prepared_data_respects_validation_contract() -> None:
             ("CCC", "AAA"),
             ("AAA", "AAA"),
         ):
-            row = dict.fromkeys(COLUMNS, 1.0)
+            row: dict[str, object] = dict.fromkeys(COLUMNS, 1.0)
             row.update(
                 year=year,
                 iso3_o=origin,
