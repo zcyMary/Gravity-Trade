@@ -39,7 +39,7 @@ def pipeline(
     remoteness and scaling are fit when the returned pipeline is fit.
 
     Args:
-        name: Model name or source feature key, as applicable.
+        name: Model name: LGBM, GLM, GLM-linear, OLS or PPML.
         features: Names of the predictors to include, in order.
         constrained: Whether to impose LightGBM's expected directional constraints.
         n_knots: Number of quantile knots for each continuous spline input.
@@ -76,7 +76,6 @@ def pipeline(
         for feature in features
         if feature not in categorical and feature not in spline
     ]
-    # Explicit binary flags retain one-hot semantics and a known output order.
     preprocess = ColumnTransformer(
         [
             (
@@ -139,11 +138,8 @@ def pipeline(
             random_state=SEED,
             deterministic=True,
             force_col_wise=True,
-            monotone_constraints=(
-                constraints
-                + [0]
-                * sum(col in numeric for col in ("diplo_disagreement", "comrelig"))
-            )
+            # Missing-value indicators follow the numeric columns and stay free.
+            monotone_constraints=constraints + [0] * len(missing)
             if constrained
             else None,
             **params,
