@@ -15,13 +15,13 @@ Predict bilateral export values from CEPII Gravity data. The project compares a 
 
 ## 2. Explore and prepare the data
 
-[Open the executed EDA notebook](notebooks/executed/eda_cleaning.ipynb) to read the saved tables, figures, and explanations. To reproduce the exploration and cleaning, start JupyterLab from the project folder.
+[Open the EDA notebook](notebooks/executed/eda_cleaning.ipynb) to read the saved tables, figures, and explanations. It is stored with its outputs. To reproduce the exploration and cleaning, start JupyterLab from the project folder.
 
 ```sh
 pixi run --locked notebook
 ```
 
-In JupyterLab, open [notebooks/eda_cleaning.ipynb](notebooks/eda_cleaning.ipynb) and choose **Run → Run All Cells**. The notebook explores the raw dataset, explains feature selection and cleaning, and saves the prepared sample at the end.
+In JupyterLab, open [notebooks/executed/eda_cleaning.ipynb](notebooks/executed/eda_cleaning.ipynb) and choose **Run → Run All Cells**. Running it replaces the saved outputs with your own. The notebook explores the raw dataset, explains feature selection and cleaning, and saves the prepared sample at the end.
 
 For a command-line route to the same prepared sample, use:
 
@@ -45,7 +45,7 @@ To try different hyperparameters, edit [config.yaml](config.yaml) and rerun `tra
 
 ## 4. Read the results
 
-[Open the executed results notebook](notebooks/executed/model_results.ipynb) to read every training and evaluation result in one place: the run's settings, both tuning searches, the holdout comparison, robustness checks and interpretation, each with an explanation computed from the saved files. After your own `train` run, refresh it with:
+[Open the results notebook](notebooks/executed/model_results.ipynb) to read every training and evaluation result in one place: the run's settings, both tuning searches, the holdout comparison, robustness checks and interpretation, each with an explanation computed from the saved files. After your own `train` run, refresh its saved outputs with:
 
 ```sh
 pixi run --locked results-notebook
