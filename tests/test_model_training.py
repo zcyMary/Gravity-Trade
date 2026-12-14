@@ -15,7 +15,7 @@ from gravity_trade.evaluation import score
 from gravity_trade.model_training import split_pairs
 from gravity_trade.models import pipeline
 from gravity_trade.preprocessing import CORE, validate_features
-from gravity_trade.tuning import boundary_extension, estimator_grid
+from gravity_trade.tuning import boundary_extension, estimator_grid, trial_history
 
 
 def test_glm_grid() -> None:
@@ -287,3 +287,21 @@ def test_temporal_sensitivity_refits_without_tuning(
     )
     assert len(result) == 4
     assert fits[::2] == [("GLM", 2015, 0.1), ("LGBM", 2015, 0.2)]
+
+
+def test_trial_history_carries_best_score_over_pruned_trials() -> None:
+    """Ignore pruned scores when tracking the best complete trial."""
+    trials = pd.DataFrame(
+        {
+            "number": [0, 1, 2, 3],
+            "value": [4.3, 4.1, 4.2, 4.25],
+            "params_num_leaves": [31, 63, 127, 255],
+            "user_attrs_fold_iterations": ["[10, 12]", "[9]", "[11, 13]", "[8, 9]"],
+            "user_attrs_fold_mse": ["[4.3, 4.3]", "[4.1]", "[4.2, 4.2]", "[4.3, 4.2]"],
+            "state": ["COMPLETE", "PRUNED", "COMPLETE", "COMPLETE"],
+        }
+    )
+    table = trial_history(trials)
+    assert table.best_so_far.to_list() == [4.3, 4.3, 4.2, 4.2]
+    assert table.folds_scored.to_list() == [2, 1, 2, 2]
+    assert table.fold_iterations.iloc[0] == [10, 12]

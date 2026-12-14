@@ -17,6 +17,7 @@ from gravity_trade.plotting import (
     plot_pdp,
     plot_predictions,
     plot_shap,
+    plot_year_errors,
 )
 from gravity_trade.preprocessing import (
     CONTEXT,
@@ -65,6 +66,10 @@ def grouped_errors(combined: pd.DataFrame, out: Path, rng: np.random.Generator) 
     errors = ["GLM_sqerr", "LGBM_sqerr"]
     by_pair = combined.groupby("pair")[["actual", "GLM", "LGBM"]].mean()
     by_pair.to_csv(out / "pair_means.csv")
+    year_mse = combined.groupby("year")[errors].mean()
+    plot_year_errors(
+        year_mse.rename(columns=lambda c: c.replace("_sqerr", "_mse")), out
+    )
     for grouping in (["year"], ["distance_bin", "exporter_gdp_bin"]):
         combined.groupby(grouping, observed=True)[errors].agg(["size", "mean"]).to_csv(
             out / f"errors_{grouping[0]}.csv"

@@ -20,6 +20,7 @@ from gravity_trade.evaluation import diagnostics, score
 from gravity_trade.model_checks import DALEX_ROWS, learning_curve, validate_dalex_pdp
 from gravity_trade.models import pipeline
 from gravity_trade.paths import MODEL_RESULTS, PREPARED, ROOT
+from gravity_trade.plotting import plot_search_history
 from gravity_trade.preprocessing import (
     CATEGORICAL,
     CONTEXT,
@@ -29,7 +30,7 @@ from gravity_trade.preprocessing import (
     LINKS,
     POLICIES,
 )
-from gravity_trade.tuning import tune, tuning_sample
+from gravity_trade.tuning import trial_history, tune, tuning_sample
 
 MODELS = ("GLM", "LGBM")
 
@@ -330,6 +331,8 @@ def main() -> None:
     data = pd.read_parquet(PREPARED)
     train, test = split_pairs(data)
     fitted, chosen = fit_primary(train, MODEL_RESULTS)
+    trials = trial_history(pd.read_csv(MODEL_RESULTS / "cv_lgbm.csv"))
+    plot_search_history(trials, MODEL_RESULTS)
     primary = {name: model.predict(test) for name, model in fitted.items()}
     linear, linear_choice = tune(
         "GLM-linear", train, MODEL_RESULTS / "cv_glm_linear.csv"
