@@ -29,6 +29,22 @@ from gravity_trade.preprocessing import (
     POLICIES,
 )
 
+# Diagnostic sizes and grids. They set how finely the results are summarised
+# and drawn; the fitted models do not depend on them.
+ERROR_BINS = 5  # quantile bins of distance and exporter GDP in errors_distance_bin
+CONFIDENCE = 0.95  # coverage of the bootstrap interval for the MSE gap
+ALE_BINS = 20  # quantile bins of each input for accumulated local effects
+CALIBRATION_BINS = 20  # equal-sized bins of predictions in calibration.csv
+PERMUTATION_REPEATS = 3  # shuffles averaged for each permutation importance
+PDP_ROWS = 2500  # diagnostic rows averaged at every partial dependence point
+PDP_QUANTILES = (0.05, 0.95)  # range of the partial dependence grid
+PDP_GRID_POINTS = 16  # numeric values on each partial dependence grid
+PDP_CATEGORIES = 8  # most frequent levels shown for a categorical input
+PDP_FEATURES = 5  # inputs with the largest LightGBM importance in pdp.png
+ICE_ROWS = 8  # individual rows drawn as thin lines in pdp.png
+SHAP_ROWS = 300  # rows explained in shap_beeswarm.png
+SHAP_THREADS = 3  # LightGBM threads for the SHAP contributions
+
 
 def grouped_errors(combined: pd.DataFrame, out: Path, rng: np.random.Generator) -> None:
     """Save pair averages, subgroup errors and a paired bootstrap interval.
@@ -42,8 +58,8 @@ def grouped_errors(combined: pd.DataFrame, out: Path, rng: np.random.Generator) 
     Returns:
         None.
     """
-    combined["distance_bin"] = pd.qcut(combined.distance, 5, duplicates="drop")
-    combined["exporter_gdp_bin"] = pd.qcut(combined.gdp, 5, duplicates="drop")
+    combined["distance_bin"] = pd.qcut(combined.distance, ERROR_BINS, duplicates="drop")
+    combined["exporter_gdp_bin"] = pd.qcut(combined.gdp, ERROR_BINS, duplicates="drop")
     for name in ("GLM", "LGBM"):
         combined[f"{name}_sqerr"] = (combined[name] - combined.actual) ** 2
     errors = ["GLM_sqerr", "LGBM_sqerr"]
@@ -62,8 +78,8 @@ def grouped_errors(combined: pd.DataFrame, out: Path, rng: np.random.Generator) 
     pd.Series(
         {
             "delta_mse": combined.difference.mean(),
-            "lo_95": np.quantile(draws, 0.025),
-            "hi_95": np.quantile(draws, 0.975),
+            "lo_95": np.quantile(draws, (1 - CONFIDENCE) / 2),
+            "hi_95": np.quantile(draws, (1 + CONFIDENCE) / 2),
         }
     ).to_csv(out / "bootstrap.csv", header=["value"])
 
@@ -85,7 +101,7 @@ def accumulated_local_effects(
     """
     values = sample[feature].dropna()
     edges = (
-        np.unique(values.quantile(np.linspace(0, 1, 21)))
+        np.unique(values.quantile(np.linspace(0, 1, ALE_BINS + 1)))
         if len(values)
         else np.array([])
     )
@@ -160,7 +176,9 @@ def calibration_table(actual: np.ndarray, predicted: np.ndarray) -> pd.DataFrame
     if bins.prediction.nunique() == 1:
         bins["bin"] = 0
     else:
-        bins["bin"] = pd.qcut(predicted, 20, duplicates="drop", labels=False)
+        bins["bin"] = pd.qcut(
+            predicted, CALIBRATION_BINS, duplicates="drop", labels=False
+        )
     return bins.groupby("bin").mean()
 
 
@@ -189,7 +207,7 @@ def importance_tables(
             model,
             sample[columns],
             sample.log_trade,
-            n_repeats=3,
+            n_repeats=PERMUTATION_REPEATS,
             random_state=SEED,
             scoring="neg_mean_squared_error",
         )
@@ -209,7 +227,7 @@ def importance_tables(
         )
         for block, features in blocks:
             errors = []
-            for _ in range(3):
+            for _ in range(PERMUTATION_REPEATS):
                 changed = sample.copy()
                 indices = rng.permutation(len(sample))
                 for feature in features:
@@ -239,14 +257,14 @@ def dependence(
     Returns:
         Mean predictions on every predictor value in the supplied grids.
     """
-    sample = sample.iloc[:2500]
+    sample = sample.iloc[:PDP_ROWS]
     rows: list[dict[str, Any]] = []
     for feature in features:
         observed = sample[feature].dropna()
         values = (
-            np.unique(observed.quantile(np.linspace(0.05, 0.95, 16)))
+            np.unique(observed.quantile(np.linspace(*PDP_QUANTILES, PDP_GRID_POINTS)))
             if pd.api.types.is_numeric_dtype(observed)
-            else observed.value_counts().head(8).index
+            else observed.value_counts().head(PDP_CATEGORIES).index
         )
         for name, model in fitted.items():
             for value in values:
@@ -321,12 +339,12 @@ def diagnostics(
                 {"LGBM": predictors["LGBM"]} if feature in MULTILATERAL else predictors,
                 [feature],
             )
-            for feature in importance.head(5).index
+            for feature in importance.head(PDP_FEATURES).index
         ],
         ignore_index=True,
     )
     grid.to_csv(out / "pdp.csv", index=False)
-    detail = sample.sample(min(len(sample), 8), random_state=SEED)
+    detail = sample.sample(min(len(sample), ICE_ROWS), random_state=SEED)
     ice_rows: list[dict[str, Any]] = []
     for feature, group in grid.groupby("feature", sort=False):
         if not pd.api.types.is_numeric_dtype(detail[feature]):
@@ -349,10 +367,10 @@ def diagnostics(
     )
     ice.to_csv(out / "ice.csv", index=False)
     plot_pdp(grid, out, ice)
-    explain = raw_sample.iloc[:300]
+    explain = raw_sample.iloc[:SHAP_ROWS]
     tree = fitted["LGBM"]
     x = tree[:-1].transform(explain)
-    native = tree[-1].booster_.predict(x, pred_contrib=True, num_threads=3)
+    native = tree[-1].booster_.predict(x, pred_contrib=True, num_threads=SHAP_THREADS)
     if hasattr(native, "toarray"):
         native = native.toarray()
     if hasattr(x, "toarray"):
