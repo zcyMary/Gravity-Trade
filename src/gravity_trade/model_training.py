@@ -19,7 +19,7 @@ from gravity_trade.config import CONFIG, SEED
 from gravity_trade.evaluation import diagnostics, score
 from gravity_trade.model_checks import learning_curve, validate_dalex_pdp
 from gravity_trade.models import pipeline
-from gravity_trade.paths import PREPARED, RESULTS, ROOT
+from gravity_trade.paths import MODEL_RESULTS, PREPARED, ROOT
 from gravity_trade.preprocessing import (
     CATEGORICAL,
     CONTEXT,
@@ -324,14 +324,16 @@ def main() -> None:
     revision, dirty = source_revision(ROOT)
     with PREPARED.open("rb") as prepared:
         data_sha256 = file_digest(prepared, "sha256").hexdigest()
-    RESULTS.mkdir(parents=True, exist_ok=True)
-    manifest = RESULTS / "run_manifest.json"
+    MODEL_RESULTS.mkdir(parents=True, exist_ok=True)
+    manifest = MODEL_RESULTS / "run_manifest.json"
     manifest.unlink(missing_ok=True)
     data = pd.read_parquet(PREPARED)
     train, test = split_pairs(data)
-    fitted, chosen = fit_primary(train, RESULTS)
+    fitted, chosen = fit_primary(train, MODEL_RESULTS)
     primary = {name: model.predict(test) for name, model in fitted.items()}
-    linear, linear_choice = tune("GLM-linear", train, RESULTS / "cv_glm_linear.csv")
+    linear, linear_choice = tune(
+        "GLM-linear", train, MODEL_RESULTS / "cv_glm_linear.csv"
+    )
     # Order rows from the simplest benchmark to the most flexible model.
     predictions = (
         baselines(train, test) | {"Linear GLM": linear.predict(test)} | primary
@@ -343,7 +345,7 @@ def main() -> None:
         }
         for name, pred in predictions.items()
     ]
-    pd.DataFrame(metrics).to_csv(RESULTS / "metrics.csv", index=False)
+    pd.DataFrame(metrics).to_csv(MODEL_RESULTS / "metrics.csv", index=False)
     design = {
         "seed": SEED,
         "train_rows": len(train),
@@ -355,11 +357,11 @@ def main() -> None:
         "split_method": "MD5 seeded pair_id",
         "economies": int(pd.concat([data.iso3_o, data.iso3_d]).nunique()),
     }
-    (RESULTS / "design.json").write_text(
+    (MODEL_RESULTS / "design.json").write_text(
         json.dumps(design, indent=2) + "\n", encoding="utf-8"
     )
     phase = perf_counter()
-    diagnostics(test, predictions, fitted, RESULTS)
+    diagnostics(test, predictions, fitted, MODEL_RESULTS)
     print(f"Holdout diagnostics: {perf_counter() - phase:.1f} seconds", flush=True)
     phase = perf_counter()
     ladder = [
@@ -369,26 +371,26 @@ def main() -> None:
             name, train, test, chosen[name]["parameters"], predictions[name]
         )
     ]
-    pd.DataFrame(ladder).to_csv(RESULTS / "ladder.csv", index=False)
+    pd.DataFrame(ladder).to_csv(MODEL_RESULTS / "ladder.csv", index=False)
     print(f"Feature ladder: {perf_counter() - phase:.1f} seconds", flush=True)
     phase = perf_counter()
     pd.DataFrame(split_sensitivity(data, train, test, chosen)).to_csv(
-        RESULTS / "sensitivity.csv", index=False
+        MODEL_RESULTS / "sensitivity.csv", index=False
     )
     print(
         f"Future and random-row refits: {perf_counter() - phase:.1f} seconds",
         flush=True,
     )
     phase = perf_counter()
-    alternative_models(train, test, chosen["LGBM"]["parameters"], RESULTS)
+    alternative_models(train, test, chosen["LGBM"]["parameters"], MODEL_RESULTS)
     print(f"Alternative models: {perf_counter() - phase:.1f} seconds", flush=True)
     phase = perf_counter()
-    learning_curve(train, chosen["LGBM"]["parameters"], RESULTS)
+    learning_curve(train, chosen["LGBM"]["parameters"], MODEL_RESULTS)
     sample = test.sample(min(2000, len(test)), random_state=SEED).reset_index(drop=True)
     tree = fitted["LGBM"]
     transformed = tree.named_steps["remoteness"].transform(sample)
     validate_dalex_pdp(tree[1:], transformed).to_csv(
-        RESULTS / "dalex_pdp.csv", index=False
+        MODEL_RESULTS / "dalex_pdp.csv", index=False
     )
     print(
         f"Learning curve and DALEX check: {perf_counter() - phase:.1f} seconds",
