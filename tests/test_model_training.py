@@ -41,7 +41,7 @@ def test_full_ratio_grid(monkeypatch: pytest.MonkeyPatch) -> None:
     assert estimator_grid("GLM-linear")["estimator__l1_ratio"] == [0, 0.5, 1]
 
 
-GRID = {
+GRID: dict[str, list[float]] = {
     "estimator__alpha": [1e-5, 1e-4, 1e-3],
     "estimator__l1_ratio": [0.0, 0.5, 1.0],
     "features__spline__basis__n_knots": [5, 10, 20],
