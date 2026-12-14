@@ -20,6 +20,9 @@ from gravity_trade.config import CONFIG, SEED
 from gravity_trade.models import pipeline
 from gravity_trade.preprocessing import GLM_FEATURES, LGBM_FEATURES
 
+# Fit, early-stopping and outer-validation matrices and targets for one fold.
+TreeFold = tuple[Any, pd.Series, Any, pd.Series, Any, pd.Series]
+
 
 def estimator_grid(name: str = "GLM") -> dict[str, Any]:
     """Return Gaussian penalty settings and spline knots for the nonlinear GLM.
@@ -204,9 +207,6 @@ def tune(
         refit_rows=len(train),
     )
     return fitted, selection
-
-
-TreeFold = tuple[Any, pd.Series, Any, pd.Series, Any, pd.Series]
 
 
 def prepare_tree_folds(
