@@ -1,4 +1,7 @@
 seed: 42
+# First and last calendar years read from CEPII. The first year only supplies
+# lagged GDP and population, so the modelled trade years start one year later.
+years: [1995, 2020]
 test_size: 0.20
 folds: 3
 tuning_fraction: 0.4
