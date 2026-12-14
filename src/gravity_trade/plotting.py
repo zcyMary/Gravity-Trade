@@ -9,6 +9,7 @@ import pandas as pd
 from matplotlib.axes import Axes
 from matplotlib.colors import LogNorm
 from matplotlib.patches import Rectangle
+from matplotlib.ticker import MaxNLocator
 
 matplotlib.use("Agg")
 COLORS = ["#156477", "#C45D38"]
@@ -1056,4 +1057,68 @@ def plot_learning_curve(trace: pd.DataFrame, markers: pd.DataFrame, out: Path) -
     )
     zoom.margins(y=0.23)
     fig.savefig(out / "learning_curve.png", dpi=180)
+    plt.close(fig)
+
+
+def plot_search_history(trials: pd.DataFrame, out: Path) -> None:
+    """Plot each Optuna trial's score and the best complete score so far.
+
+    Args:
+        trials: Trial table from ``results_report.optuna_search``.
+        out: Destination directory for generated tables or figures.
+
+    Returns:
+        None.
+    """
+    fig, ax = plt.subplots(figsize=(8, 3.6), layout="constrained")
+    for state, marker, color in (
+        ("COMPLETE", "o", COLORS[0]),
+        ("PRUNED", "x", "#8a979d"),
+    ):
+        shown = trials.loc[trials.state.eq(state)]
+        ax.scatter(
+            shown.trial,
+            shown.cv_mse,
+            marker=marker,
+            color=color,
+            label=f"{state.lower()} ({len(shown)})",
+        )
+    ax.step(
+        trials.trial,
+        trials.best_so_far,
+        where="post",
+        color=COLORS[1],
+        label="best complete score so far",
+    )
+    ax.set(
+        xlabel="Optuna trial",
+        ylabel="Grouped CV log-trade MSE",
+        title="LightGBM search: pruned trials show the mean of the folds they reached",
+    )
+    ax.xaxis.set_major_locator(MaxNLocator(integer=True))
+    ax.legend(frameon=False, fontsize=8)
+    fig.savefig(out / "search_history.png", dpi=150)
+    plt.close(fig)
+
+
+def plot_year_errors(errors: pd.DataFrame, out: Path) -> None:
+    """Plot each model's holdout MSE by year.
+
+    Args:
+        errors: Year table from ``results_report.grouped_errors``.
+        out: Destination directory for generated tables or figures.
+
+    Returns:
+        None.
+    """
+    fig, ax = plt.subplots(figsize=(8, 3.2), layout="constrained")
+    for color, name in zip(COLORS, ("GLM", "LGBM"), strict=True):
+        ax.plot(
+            errors.index, errors[f"{name}_mse"], marker="o", color=color, label=name
+        )
+    ax.set(
+        xlabel="Year", ylabel="Holdout log-trade MSE", title="Test-pair errors by year"
+    )
+    ax.legend(frameon=False)
+    fig.savefig(out / "year_errors.png", dpi=150)
     plt.close(fig)
