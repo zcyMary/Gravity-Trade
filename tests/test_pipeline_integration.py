@@ -23,7 +23,7 @@ def test_cleaned_parquet_can_train_and_score_both_models(tmp_path: Path) -> None
     rows = []
     for year in range(1995, 2002):
         for origin, destination in permutations(range(8), 2):
-            row = dict.fromkeys(COLUMNS, 1.0)
+            row: dict[str, object] = dict.fromkeys(COLUMNS, 1.0)
             row.update(
                 year=year,
                 iso3_o=f"C{origin:02}",
