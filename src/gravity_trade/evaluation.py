@@ -11,12 +11,12 @@ from sklearn.pipeline import Pipeline
 
 from gravity_trade.config import CONFIG, SEED
 from gravity_trade.plotting import (
+    plot_ale,
+    plot_calibration,
     plot_lorenz,
     plot_pdp,
     plot_predictions,
-    plot_remoteness_ale,
     plot_shap,
-    response_checks,
 )
 from gravity_trade.preprocessing import (
     CONTEXT,
@@ -371,8 +371,8 @@ def diagnostics(
             for feature in MULTILATERAL
         ]
     ).to_csv(out / "ale_remoteness.csv", index=False)
-    response_checks(out)
-    plot_remoteness_ale(out)
+    plot_calibration(out)
+    plot_ale(out)
 
 
 def lorenz_curve(actual: np.ndarray, rank: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
