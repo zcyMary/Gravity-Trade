@@ -36,6 +36,7 @@ train = "gravity-train"
 design-check = "python -m gravity_trade.design_check"
 test = "pytest -q"
 notebook = "jupyter lab"
+results-notebook = "jupyter nbconvert --to notebook --execute notebooks/model_results.ipynb --output-dir notebooks/executed"
 
 [feature.tracking.pypi-dependencies]
 mlflow-skinny = ">=3.5,<4"
