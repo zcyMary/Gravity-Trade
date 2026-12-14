@@ -7,8 +7,8 @@ bootstrap_repeats: 1000
 diagnostic_sample: 8000
 glm:
   alpha: [0.00001, 0.0001, 0.001]
-  # The first ratio is used for the initial search and the linear comparison.
-  l1_ratio: [0.7, 0.1]
+  # 0 is ridge, 1 is lasso. An edge winner extends to that limit in stage two.
+  l1_ratio: [0.2, 0.5, 0.8]
   n_knots: [5, 10, 20]
 lgbm:
   trials: 20
@@ -22,3 +22,9 @@ lgbm:
   stopping_min_delta: 0
   stopping_size: 0.15
   threads: 4
+# Optional check (pixi run --locked design-check): repeat tuning under each design.
+design_check:
+  - name: Five folds
+    folds: 5
+  - name: All training pairs
+    tuning_fraction: 1.0

@@ -1,5 +1,6 @@
 """Select model settings using only grouped training observations."""
 
+from itertools import product
 from pathlib import Path
 from typing import Any
 
@@ -32,7 +33,7 @@ def estimator_grid(name: str = "GLM") -> dict[str, Any]:
     settings = CONFIG["glm"]
     grid = {
         "estimator__alpha": settings["alpha"],
-        "estimator__l1_ratio": settings["l1_ratio"][:1],
+        "estimator__l1_ratio": settings["l1_ratio"],
     }
     if name == "GLM":
         grid["features__spline__basis__n_knots"] = settings["n_knots"]
@@ -56,32 +57,67 @@ def tuning_sample(train: pd.DataFrame) -> pd.DataFrame:
     return train.iloc[selected]
 
 
-def penalty_refinement(best: dict[str, Any]) -> list[dict[str, list[Any]]]:
-    """Build additional candidates at the selected spline size.
+def outward_step(key: str, edge: Any, neighbour: Any) -> Any:
+    """Return the next value beyond a grid edge, or None when none exists.
+
+    alpha and n_knots continue the grid's ratio between the edge and its
+    neighbour, so 1e-5 after 1e-4 gives 1e-6 and 20 after 10 gives 40.
+    n_knots stays at least 2, the fewest SplineTransformer accepts.
+    l1_ratio is bounded by 0 (ridge) and 1 (lasso), so an edge below its
+    limit steps to the limit and an edge at the limit has no next value.
+
+    Args:
+        key: Grid-search parameter name.
+        edge: Winning value at the smallest or largest end of the grid.
+        neighbour: The adjacent grid value on the inner side of the edge.
+
+    Returns:
+        The value one step outside the grid, or None.
+    """
+    if key.endswith("l1_ratio"):
+        limit = 0.0 if edge < neighbour else 1.0
+        return None if edge == limit else limit
+    step = edge * edge / neighbour
+    if key.endswith("n_knots"):
+        step = max(2, round(step))
+        return None if step == edge else step
+    return step
+
+
+def boundary_extension(
+    best: dict[str, Any], grid: dict[str, list[Any]]
+) -> list[dict[str, list[Any]]]:
+    """Step one value outward for every winning setting on a grid edge.
+
+    Settings inside the grid keep their winning value. When several settings
+    sit on an edge, every combination of their winning and outward values is
+    tried, so the extension can detect settings that move together.
 
     Args:
         best: Initial search winner with its estimator parameter names.
+        grid: The initial search grid.
 
     Returns:
-        Singleton grids for the untested ratios and, at the lower alpha
-        boundary, one decade below the original grid.
+        Singleton grids for the untested combinations, or an empty list when
+        no winning setting can move outward.
     """
-    settings = CONFIG["glm"]
-    alpha_key = "estimator__alpha"
-    ratio_key = "estimator__l1_ratio"
-    alpha = best[alpha_key]
-    candidates = [
-        {**best, ratio_key: ratio}
-        for ratio in dict.fromkeys(settings["l1_ratio"])
-        if ratio != best[ratio_key]
-    ]
-    if alpha == min(settings["alpha"]):
-        candidates.extend(
-            {**best, alpha_key: alpha / 10, ratio_key: ratio}
-            for ratio in dict.fromkeys(settings["l1_ratio"])
-        )
+    options: dict[str, list[Any]] = {}
+    for key, values in grid.items():
+        ordered = sorted(set(values))
+        if len(ordered) < 2 or best[key] not in (ordered[0], ordered[-1]):
+            continue
+        neighbour = ordered[1] if best[key] == ordered[0] else ordered[-2]
+        outward = outward_step(key, best[key], neighbour)
+        if outward is not None:
+            options[key] = [best[key], outward]
+    winner = tuple(best[key] for key in options)
     return [
-        {key: [value] for key, value in candidate.items()} for candidate in candidates
+        {
+            **{key: [value] for key, value in best.items()},
+            **{key: [value] for key, value in zip(options, combination, strict=True)},
+        }
+        for combination in product(*options.values())
+        if combination != winner
     ]
 
 
@@ -135,17 +171,16 @@ def tune(
     cv = GroupKFold(CONFIG["folds"], shuffle=True, random_state=SEED)
     if name in {"GLM", "GLM-linear"}:
         base = pipeline(name, GLM_FEATURES)
-        scores = gaussian_cv(base, estimator_grid(name), sample, cv)
+        grid = estimator_grid(name)
+        scores = gaussian_cv(base, grid, sample, cv)
         scores["stage"] = "initial"
-        if name == "GLM":
-            initial = scores.loc[scores.mean_test_score.idxmax(), "params"]
-            refinement = penalty_refinement(initial)
-            if refinement:
-                extra = gaussian_cv(base, refinement, sample, cv)
-                scores = pd.concat(
-                    [scores, extra.assign(stage="penalty_refinement")],
-                    ignore_index=True,
-                )
+        initial = scores.loc[scores.mean_test_score.idxmax(), "params"]
+        extension = boundary_extension(initial, grid)
+        if extension:
+            extra = gaussian_cv(base, extension, sample, cv)
+            scores = pd.concat(
+                [scores, extra.assign(stage="boundary_extension")], ignore_index=True
+            )
         # Each GridSearchCV ranks its own candidates. Rank the combined table.
         scores["rank_test_score"] = scores.mean_test_score.rank(
             method="min", ascending=False

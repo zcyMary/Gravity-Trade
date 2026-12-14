@@ -134,7 +134,6 @@ def pipeline(
             random_state=SEED,
             deterministic=True,
             force_col_wise=True,
-            max_bin=63,
             monotone_constraints=(
                 constraints
                 + [0]
