@@ -39,7 +39,7 @@ After `data/gravity.parquet` has been created, run this command from the project
 pixi run --locked train
 ```
 
-The command splits the data by country pair, tunes both pipelines with grouped cross-validation on training pairs, refits the selected models on the full training set, and evaluates them on held-out country pairs. It writes fitted models, results, and diagnostic figures to `results/`. Training and evaluation took about 13 minutes in a verified run on an Apple Silicon Mac. First-time installation, downloading, and data preparation take additional time.
+The command splits the data by country pair, tunes both pipelines with grouped cross-validation on training pairs, refits the selected models on the full training set, and evaluates them on held-out country pairs. It writes fitted models, results, and diagnostic figures to `results/`. Training and evaluation took about 15 minutes in a verified run on an Apple Silicon Mac. First-time installation, downloading, and data preparation take additional time.
 
 To try different hyperparameters, edit [config.yaml](config.yaml) and rerun `train`. Rerun preparation when changing the data or cleaning rules. Save a copy of any results you want to compare before starting another run, since training replaces files of the same name in `results/`.
 
@@ -72,14 +72,16 @@ The main run tunes on 40% of the training pairs with three folds. To check that 
 pixi run --locked design-check
 ```
 
-It repeats tuning, refitting and holdout scoring for the main design and for each alternative listed under `design_check` in [config.yaml](config.yaml): five folds, and tuning on all training pairs. It writes `results/design_sensitivity.csv` and does not change any other result. It took about 85 minutes in a verified run, so it is not part of `train`.
+It repeats tuning, refitting and holdout scoring for the main design and for each alternative listed under `design_check` in [config.yaml](config.yaml): five folds, and tuning on all training pairs. It writes `results/design_sensitivity.csv` and does not change any other result. It took about 77 minutes in a verified run, so it is not part of `train`.
 
 | Design | GLM R² | LightGBM R² | LightGBM lead |
 | --- | ---: | ---: | ---: |
-| Main: 40% of training pairs, 3 folds | 0.7350 | 0.7868 | 0.052 |
-| 5 folds | 0.7350 | 0.7896 | 0.055 |
-| All training pairs, 3 folds | 0.7354 | 0.7929 | 0.057 |
+| Main: 40% of training pairs, 3 folds | 0.7350 | 0.7869 | 0.052 |
+| 5 folds | 0.7350 | 0.7903 | 0.055 |
+| All training pairs, 3 folds | 0.7354 | 0.7931 | 0.058 |
 
-LightGBM leads in every design. Tuning on more pairs selects larger trees and improves LightGBM slightly, so the main result is, if anything, conservative. In the all-pairs design one fold stopped at 2,940 trees, close to the 3,000-tree cap.
+LightGBM leads in every design. Tuning on more pairs selects trees with more leaves and improves LightGBM slightly, so the main result is, if anything, conservative. No fold reached the 3,000-tree cap; the largest stopped at 2,767 trees.
+
+Settings outside the tuned ranges are fixed rather than searched. LightGBM uses its default 255 histogram bins: an earlier version used 63, but refitting the selected model with 255 bins gave a slightly higher holdout R² (0.7886 against 0.7868) at the same fitting time, so the coarser setting had no justification. Other LightGBM options keep their defaults: no L2 penalty on leaf values, no row or column subsampling and no depth limit, because the number of leaves, the minimum leaf size and early stopping already control complexity. The seed (42), thread count and deterministic mode only make runs reproducible. The GLM uses cubic splines with knots at quantiles of each input and a convergence tolerance of 0.001.
 
 To record a training run in the local MLflow store, run `pixi run --locked -e tracking train-tracked`.
