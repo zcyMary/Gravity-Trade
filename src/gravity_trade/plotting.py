@@ -1054,7 +1054,7 @@ def plot_search_history(trials: pd.DataFrame, out: Path) -> None:
     """Plot each Optuna trial's score and the best complete score so far.
 
     Args:
-        trials: Trial table from ``results_report.optuna_search``.
+        trials: Trial table from ``tuning.trial_history``.
         out: Destination directory for generated tables or figures.
 
     Returns:
@@ -1095,7 +1095,7 @@ def plot_year_errors(errors: pd.DataFrame, out: Path) -> None:
     """Plot each model's holdout MSE by year.
 
     Args:
-        errors: Year table from ``results_report.grouped_errors``.
+        errors: Holdout MSE by year, with one ``GLM_mse`` and one ``LGBM_mse`` column.
         out: Destination directory for generated tables or figures.
 
     Returns:
@@ -1103,12 +1103,19 @@ def plot_year_errors(errors: pd.DataFrame, out: Path) -> None:
     """
     fig, ax = plt.subplots(figsize=(8, 3.2), layout="constrained")
     for color, name in zip(COLORS, ("GLM", "LGBM"), strict=True):
-        ax.plot(
-            errors.index, errors[f"{name}_mse"], marker="o", color=color, label=name
+        ax.plot(errors.index, errors[f"{name}_mse"], marker="o", color=color)
+        ax.annotate(
+            name,
+            (errors.index[-1], errors[f"{name}_mse"].iloc[-1]),
+            textcoords="offset points",
+            xytext=(6, 0),
+            va="center",
+            color=color,
+            fontsize=8,
         )
     ax.set(
         xlabel="Year", ylabel="Holdout log-trade MSE", title="Test-pair errors by year"
     )
-    ax.legend(frameon=False)
+    ax.margins(x=0.09)
     fig.savefig(out / "year_errors.png", dpi=150)
     plt.close(fig)
