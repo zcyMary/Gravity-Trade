@@ -21,7 +21,7 @@ import pandas as pd
 from gravity_trade.config import CONFIG
 from gravity_trade.evaluation import score
 from gravity_trade.model_training import MODELS, split_pairs
-from gravity_trade.paths import PREPARED, RESULTS
+from gravity_trade.paths import MODEL_RESULTS, PREPARED
 from gravity_trade.tuning import tune
 
 # Each design setting and the configuration section that holds it.
@@ -131,7 +131,7 @@ def design_sensitivity(
 
 
 def main() -> None:
-    """Run the configured design check and save results/design_sensitivity.csv.
+    """Run the configured design check and save results/model_results/design_sensitivity.csv.
 
     Args:
         None.
@@ -142,8 +142,8 @@ def main() -> None:
     data = pd.read_parquet(PREPARED)
     train, test = split_pairs(data)
     table = design_sensitivity(train, test, CONFIG["design_check"])
-    RESULTS.mkdir(parents=True, exist_ok=True)
-    table.to_csv(RESULTS / "design_sensitivity.csv", index=False)
+    MODEL_RESULTS.mkdir(parents=True, exist_ok=True)
+    table.to_csv(MODEL_RESULTS / "design_sensitivity.csv", index=False)
     print(
         table[["design", "model", "cv_mse", "r2", "mse", "seconds"]].to_string(
             index=False
