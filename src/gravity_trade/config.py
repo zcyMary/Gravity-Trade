@@ -37,7 +37,6 @@ class LightGBMSettings(StrictSettings):
         list[Annotated[int, Field(ge=2)]], Field(min_length=2, max_length=2)
     ]
     min_child_weight: Annotated[list[PositiveFloat], Field(min_length=2, max_length=2)]
-    min_child_samples: Annotated[list[PositiveInt], Field(min_length=2, max_length=2)]
     max_estimators: PositiveInt
     stopping_rounds: PositiveInt
     stopping_min_delta: Annotated[float, Field(ge=0)]
@@ -58,7 +57,6 @@ class LightGBMSettings(StrictSettings):
             "learning_rate",
             "num_leaves",
             "min_child_weight",
-            "min_child_samples",
         ):
             lower, upper = getattr(self, name)
             if lower > upper:
@@ -73,6 +71,7 @@ class DesignSettings(StrictSettings):
     folds: Annotated[int, Field(ge=2)] | None = None
     tuning_fraction: Annotated[float, Field(gt=0, le=1)] | None = None
     stopping_size: Fraction | None = None
+    trials: PositiveInt | None = None
 
 
 class ExperimentSettings(StrictSettings):

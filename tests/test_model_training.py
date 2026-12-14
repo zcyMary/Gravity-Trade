@@ -186,6 +186,15 @@ def test_tree_search_uses_grouped_early_stopping(
     model, result = tune("LGBM", data, out)
     details = pd.read_csv(out)
     assert 1 <= result["parameters"]["n_estimators"] <= 10
+    lower, upper = CONFIG["lgbm"]["min_child_weight"]
+    assert details.params_min_child_weight.between(lower, upper).all()
+    assert details.params_min_child_weight.nunique() > 1
+    assert "params_min_child_samples" not in details
+    assert model[-1].get_params()["min_child_samples"] == 20
+    assert (
+        model[-1].get_params()["min_child_weight"]
+        == result["parameters"]["min_child_weight"]
+    )
     assert len(details) == 3
     assert details.state.eq("COMPLETE").all()
     assert result["attempted_trials"] == 3

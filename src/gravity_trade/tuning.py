@@ -292,9 +292,6 @@ def tune_trees(
             "min_child_weight": trial.suggest_float(
                 "min_child_weight", *settings["min_child_weight"], log=True
             ),
-            "min_child_samples": trial.suggest_int(
-                "min_child_samples", *settings["min_child_samples"]
-            ),
         }
 
         def fit_fold(fold: TreeFold) -> tuple[float, int]:

@@ -21,12 +21,13 @@ from gravity_trade.preprocessing import CATEGORICAL, FEATURES
         ({"name": "Five folds", "folds": 5}, {"folds": 5}),
         ({"name": "All pairs", "tuning_fraction": 1.0}, {"tuning_fraction": 1.0}),
         ({"name": "Small stop", "stopping_size": 0.1}, {"stopping_size": 0.1}),
+        ({"name": "More trials", "trials": 60}, {"trials": 60}),
         (
             {"name": "Unset", "folds": None, "tuning_fraction": None},
             {},
         ),
     ],
-    ids=["main", "folds", "fraction", "stopping", "none-values"],
+    ids=["main", "folds", "fraction", "stopping", "trials", "none-values"],
 )
 def test_applied_changes_and_restores(
     design: dict[str, object], expected: dict[str, object]
@@ -51,8 +52,8 @@ def test_applied_restores_after_error() -> None:
 def test_applied_rejects_unknown_settings() -> None:
     """Refuse settings the design check does not know how to change."""
     with (
-        pytest.raises(ValueError, match="trials"),
-        applied({"name": "Typo", "trials": 5}),
+        pytest.raises(ValueError, match="trial"),
+        applied({"name": "Typo", "trial": 5}),
     ):
         pass
 
@@ -104,9 +105,10 @@ def test_design_sensitivity_table(monkeypatch: pytest.MonkeyPatch) -> None:
         (None, True),
         ([{"name": "Five folds", "folds": 5}], True),
         ([{"name": "Bad folds", "folds": 1}], False),
+        ([{"name": "No trials", "trials": 0}], False),
         ([{"name": "Typo", "fold": 5}], False),
     ],
-    ids=["section-absent", "valid", "too-few-folds", "misspelled"],
+    ids=["section-absent", "valid", "too-few-folds", "zero-trials", "misspelled"],
 )
 def test_design_config(
     tmp_path: Path, designs: list[dict[str, object]] | None, valid: bool
@@ -119,7 +121,13 @@ def test_design_config(
     path.write_text(yaml.safe_dump(settings), encoding="utf-8")
     if valid:
         assert load_config(path)["design_check"] == [
-            {"folds": None, "tuning_fraction": None, "stopping_size": None, **item}
+            {
+                "folds": None,
+                "tuning_fraction": None,
+                "stopping_size": None,
+                "trials": None,
+                **item,
+            }
             for item in designs or []
         ]
     else:

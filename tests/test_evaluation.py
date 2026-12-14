@@ -78,3 +78,20 @@ def test_stopping_point_detects_late_improvement() -> None:
     losses = np.array([1.0, 0.999, 0.998, 0.997, 0.996, 0.995])
     assert stopping_point(losses, 2, 0.002) == (1, 3)
     assert stopping_point(losses, 2, 0) == (6, 6)
+
+
+def test_stopping_rules_replay_each_patience() -> None:
+    """Check the patience table on a curve with a late, small improvement."""
+    from gravity_trade.model_checks import PATIENCE_CHECKS, stopping_rules
+
+    losses = np.r_[np.linspace(2.0, 1.0, 30), np.full(30, 1.0), 0.99, np.full(70, 1.0)]
+    table = stopping_rules(losses, 35, 0.0)
+    assert set(table.patience) == {*PATIENCE_CHECKS, 35}
+    assert table.loc[table.patience.eq(35), "min_delta"].tolist() == [0.0, 0.002]
+    by_patience = table.loc[table.min_delta.eq(0)].set_index("patience")
+    # Short patience stops on the plateau; patience 35 or more reaches tree 61.
+    assert by_patience.loc[20, "best_iteration"] == 30
+    assert by_patience.loc[20, "gap_to_curve_best"] == pytest.approx(0.01)
+    assert by_patience.loc[35, "best_iteration"] == 61
+    assert by_patience.loc[100, "best_iteration"] == 61
+    assert by_patience.loc[100, "gap_to_curve_best"] == 0

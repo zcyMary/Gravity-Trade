@@ -7,7 +7,7 @@ import pandas as pd
 
 from gravity_trade.data import GEOGRAPHY, MACRO, POLICY, SIDES, load_data
 from gravity_trade.feature_metadata import FEATURE_METADATA
-from gravity_trade.paths import PREPARED, RESULTS
+from gravity_trade.paths import MODEL_RESULTS, PREPARED
 
 CORE = ["log_gdp_o_lag", "log_gdp_d_lag", "log_dist"]
 LEGAL_ORIGINS = ["legal_new_o", "legal_new_d", "legal_old_o", "legal_old_d"]
@@ -195,7 +195,7 @@ def save_prepared(
     data: pd.DataFrame,
     audit: pd.Series,
     path: Path = PREPARED,
-    results: Path = RESULTS,
+    results: Path = MODEL_RESULTS,
 ) -> Path:
     """Validate and write the prepared Parquet, cleaning audit and manifest.
 

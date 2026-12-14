@@ -15,8 +15,7 @@ lgbm:
   pruning_startup_trials: 5
   learning_rate: [0.01, 0.15]
   num_leaves: [31, 320]
-  min_child_weight: [0.1, 256.0]
-  min_child_samples: [30, 200]
+  min_child_weight: [30.0, 400.0]
   max_estimators: 3000
   stopping_rounds: 35
   stopping_min_delta: 0
@@ -28,3 +27,5 @@ design_check:
     folds: 5
   - name: All training pairs
     tuning_fraction: 1.0
+  - name: Sixty trials
+    trials: 60

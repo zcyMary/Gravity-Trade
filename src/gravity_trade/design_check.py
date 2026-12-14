@@ -1,6 +1,7 @@
 """Check whether the tuning design drives the GLM and LightGBM comparison.
 
-The main run tunes on a sample of training pairs with a fixed number of folds.
+The main run tunes on a sample of training pairs with a fixed number of folds
+and a fixed LightGBM trial budget.
 This optional check repeats tuning, refitting and holdout scoring under the
 alternative designs listed in config.yaml and writes one comparison table.
 It never changes the main results, and it restores the configuration after
@@ -20,11 +21,16 @@ import pandas as pd
 from gravity_trade.config import CONFIG
 from gravity_trade.evaluation import score
 from gravity_trade.model_training import MODELS, split_pairs
-from gravity_trade.paths import PREPARED, RESULTS
+from gravity_trade.paths import MODEL_RESULTS, PREPARED
 from gravity_trade.tuning import tune
 
 # Each design setting and the configuration section that holds it.
-SETTINGS = {"folds": (), "tuning_fraction": (), "stopping_size": ("lgbm",)}
+SETTINGS = {
+    "folds": (),
+    "tuning_fraction": (),
+    "stopping_size": ("lgbm",),
+    "trials": ("lgbm",),
+}
 
 
 def _section(path: tuple[str, ...]) -> dict[str, Any]:
@@ -49,7 +55,8 @@ def design_values() -> dict[str, Any]:
         None.
 
     Returns:
-        The number of folds, tuning fraction and early-stopping share.
+        The number of folds, tuning fraction, early-stopping share and
+        LightGBM trial budget.
     """
     return {name: _section(path)[name] for name, path in SETTINGS.items()}
 
@@ -124,7 +131,7 @@ def design_sensitivity(
 
 
 def main() -> None:
-    """Run the configured design check and save results/design_sensitivity.csv.
+    """Run the configured design check and save results/model_results/design_sensitivity.csv.
 
     Args:
         None.
@@ -135,8 +142,8 @@ def main() -> None:
     data = pd.read_parquet(PREPARED)
     train, test = split_pairs(data)
     table = design_sensitivity(train, test, CONFIG["design_check"])
-    RESULTS.mkdir(parents=True, exist_ok=True)
-    table.to_csv(RESULTS / "design_sensitivity.csv", index=False)
+    MODEL_RESULTS.mkdir(parents=True, exist_ok=True)
+    table.to_csv(MODEL_RESULTS / "design_sensitivity.csv", index=False)
     print(
         table[["design", "model", "cv_mse", "r2", "mse", "seconds"]].to_string(
             index=False

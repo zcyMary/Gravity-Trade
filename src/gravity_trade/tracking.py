@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pandas as pd
 
-from gravity_trade.paths import RESULTS
+from gravity_trade.paths import MODEL_RESULTS
 
 
-def log_run(out: Path = RESULTS) -> str:
+def log_run(out: Path = MODEL_RESULTS) -> str:
     """Log model parameters, evaluation metrics, and fitted model artifacts.
 
     Args:
