@@ -2,8 +2,7 @@
 
 The notebook reads the files that ``pixi run train`` writes to ``results/model_results/``.
 These helpers turn the raw search tables into readable ones, locate each
-selected LightGBM setting inside its search range and check whether an
-optional design-check table belongs to the current run.
+selected LightGBM setting inside its search range.
 """
 
 import json
@@ -170,31 +169,3 @@ def _left_edge(label: object) -> float:
     """
     text = str(label)
     return float(text.strip("([").split(",")[0]) if text[:1] in "([" else float(text)
-
-
-def design_check_matches(table: pd.DataFrame, chosen: dict[str, Any]) -> bool:
-    """Check that a design-check table was produced with the current settings.
-
-    The main design is tuned again inside the design check. Its selected
-    parameters equal those of the main run only if both used the same code,
-    configuration and data.
-
-    Args:
-        table: The saved design-check table.
-        chosen: The ``chosen`` section of ``results/model_results/design.json``.
-
-    Returns:
-        Whether every model's main-design parameters match the main run.
-    """
-    main = table.loc[table.design.eq("Main design")].set_index("model")
-    if set(main.index) != set(chosen):
-        return False
-    return all(
-        json.loads(main.loc[name, "parameters"]).keys()
-        == chosen[name]["parameters"].keys()
-        and np.allclose(
-            list(json.loads(main.loc[name, "parameters"]).values()),
-            list(chosen[name]["parameters"].values()),
-        )
-        for name in chosen
-    )

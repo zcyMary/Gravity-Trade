@@ -787,8 +787,8 @@ def plot_pdp(grid: pd.DataFrame, out: Path, ice: pd.DataFrame | None = None) -> 
     plt.close(fig)
 
 
-def response_checks(out: Path) -> None:
-    """Draw calibration and local distance effects from saved diagnostic tables.
+def plot_calibration(out: Path) -> None:
+    """Plot mean observed against mean predicted exports in prediction bins.
 
     Args:
         out: Destination directory for generated tables or figures.
@@ -797,60 +797,41 @@ def response_checks(out: Path) -> None:
         None.
     """
     calibration = pd.read_csv(out / "calibration.csv")
-    ale = pd.read_csv(out / "ale_distance.csv")
-    fig, (calibration_ax, distance_ax) = plt.subplots(
-        1, 2, figsize=(9, 3.35), layout="constrained"
-    )
+    fig, ax = plt.subplots(figsize=(5.2, 4.6), layout="constrained")
     bounds = (
         calibration[["actual", "prediction"]].min().min(),
         calibration[["actual", "prediction"]].max().max(),
     )
-    calibration_ax.plot(bounds, bounds, "--", color="#667780", linewidth=1)
+    ax.plot(bounds, bounds, "--", color="#667780", linewidth=1)
     for color, model in zip(COLORS, ("GLM", "LGBM"), strict=True):
         bins = calibration.loc[calibration.model.eq(model)]
-        effects = ale.loc[ale.model.eq(model)]
-        calibration_ax.plot(bins.prediction, bins.actual, marker=".", color=color)
+        ax.plot(bins.prediction, bins.actual, marker=".", color=color)
         label_point = bins.iloc[
             round((len(bins) - 1) * (0.73 if model == "GLM" else 0.84))
         ]
-        calibration_ax.annotate(
+        ax.annotate(
             model,
             (label_point.prediction, label_point.actual),
             textcoords="offset points",
-            xytext=(-4, 8 if model == "GLM" else -11),
+            xytext=(-4, 8) if model == "GLM" else (8, -12),
             fontsize=8,
             color=color,
-            ha="right",
+            ha="right" if model == "GLM" else "left",
         )
-        distance_ax.plot(effects.log_dist, effects.effect, marker=".", color=color)
-    calibration_ax.set(
+    ax.set(
         xlabel="Mean predicted log exports",
         ylabel="Mean observed log exports",
         title="Calibration by prediction ventile",
     )
-    distance_ax.axhline(0, color="#667780", linewidth=1, linestyle="--")
-    distance_ax.set(
-        xlabel="Log distance (km)",
-        ylabel="Centered local effect",
-        title="Accumulated local effect of distance",
-    )
-    for color, (model, effects) in zip(
-        COLORS, ale.groupby("model", sort=False), strict=True
-    ):
-        distance_ax.annotate(
-            model,
-            (effects.log_dist.iloc[0], effects.effect.iloc[0]),
-            color=color,
-            fontsize=8,
-            xytext=(4, 2),
-            textcoords="offset points",
-        )
-    fig.savefig(out / "response_checks.png", dpi=180)
+    fig.savefig(out / "calibration.png", dpi=180)
     plt.close(fig)
 
 
-def plot_remoteness_ale(out: Path) -> None:
-    """Plot centered local model responses for exporter and importer remoteness.
+def plot_ale(out: Path) -> None:
+    """Plot accumulated local effects of distance and of both remoteness inputs.
+
+    The panels share one vertical scale, so the size of each effect can be
+    compared directly. Remoteness is a LightGBM input only.
 
     Args:
         out: Destination directory for generated tables or figures.
@@ -858,27 +839,36 @@ def plot_remoteness_ale(out: Path) -> None:
     Returns:
         None.
     """
-    effects = pd.read_csv(out / "ale_remoteness.csv")
-    fig, axes = plt.subplots(1, 2, figsize=(10, 3.8), sharey=True, layout="constrained")
-    for ax, feature in zip(axes, ("remoteness_o", "remoteness_d"), strict=True):
-        frame = effects.loc[effects.feature.eq(feature)]
+    distance = pd.read_csv(out / "ale_distance.csv").rename(
+        columns={"log_dist": "value"}
+    )
+    remoteness = pd.read_csv(out / "ale_remoteness.csv")
+    panels = [
+        ("log_dist", distance),
+        *(
+            (feature, remoteness.loc[remoteness.feature.eq(feature)])
+            for feature in ("remoteness_o", "remoteness_d")
+        ),
+    ]
+    fig, axes = plt.subplots(1, 3, figsize=(12, 3.9), sharey=True, layout="constrained")
+    for ax, (feature, frame) in zip(axes, panels, strict=True):
+        ax.axhline(0, color="#667780", linewidth=0.8, linestyle="--")
         for name, curve in frame.groupby("model", sort=False):
             color = COLORS[1] if name == "LGBM" else COLORS[0]
             ax.plot(curve.value, curve.effect, ".-", color=color)
-            endpoint = curve.iloc[-1]
+            start = curve.iloc[0]
             ax.annotate(
                 name,
-                (endpoint.value, endpoint.effect),
+                (start.value, start.effect),
                 fontsize=8,
                 color=color,
                 textcoords="offset points",
-                xytext=(-1, 7 if name == "GLM" else -11),
-                ha="right",
+                xytext=(4, 2 if name == "GLM" else -11),
             )
-        ax.axhline(0, color="#667780", linewidth=0.8)
-        ax.set(xlabel=label(feature), ylabel="Centered effect on log exports")
-    fig.suptitle("Local model responses to exporter and importer remoteness")
-    fig.savefig(out / "remoteness_ale.png", dpi=180)
+        ax.set(xlabel=label(feature))
+    axes[0].set(ylabel="Centered effect on log exports")
+    fig.suptitle("Accumulated local effects: distance and remoteness")
+    fig.savefig(out / "ale.png", dpi=180)
     plt.close(fig)
 
 

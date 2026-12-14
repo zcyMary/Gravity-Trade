@@ -95,21 +95,6 @@ def test_grouped_errors_order_intervals_numerically() -> None:
     assert flat.gap.to_list() == [1.5, 1.0]
 
 
-def test_design_check_matches_main_run() -> None:
-    """Flag a design-check table whose main design picked other settings."""
-    chosen = {"GLM": {"parameters": {"alpha": 1e-5, "n_knots": 5}}}
-    table = pd.DataFrame(
-        {
-            "design": ["Main design", "Five folds"],
-            "model": ["GLM", "GLM"],
-            "parameters": [json.dumps({"alpha": 1e-5, "n_knots": 5}), "{}"],
-        }
-    )
-    assert results_report.design_check_matches(table, chosen)
-    table.loc[0, "parameters"] = json.dumps({"alpha": 1e-4, "n_knots": 5})
-    assert not results_report.design_check_matches(table, chosen)
-
-
 @pytest.mark.skipif(
     not (MODEL_RESULTS / "run_manifest.json").is_file(),
     reason="needs a completed `pixi run train`",

@@ -1,4 +1,7 @@
 seed: 42
+# First and last calendar years read from CEPII. The first year only supplies
+# lagged GDP and population, so the modelled trade years start one year later.
+years: [1995, 2020]
 test_size: 0.20
 folds: 3
 tuning_fraction: 0.4
@@ -21,11 +24,3 @@ lgbm:
   stopping_min_delta: 0
   stopping_size: 0.15
   threads: 4
-# Optional check (pixi run --locked design-check): repeat tuning under each design.
-design_check:
-  - name: Five folds
-    folds: 5
-  - name: All training pairs
-    tuning_fraction: 1.0
-  - name: Sixty trials
-    trials: 60

@@ -15,7 +15,7 @@ from gravity_trade.data import (
 )
 from gravity_trade.feature_metadata import FEATURE_METADATA
 from gravity_trade.paths import RAW
-from gravity_trade.preprocessing import FEATURES, lagged_links
+from gravity_trade.preprocessing import FEATURES, TARGET_YEARS, lagged_links
 
 CORRELATION_FEATURES = [
     "log_gdp_o_lag",
@@ -33,6 +33,387 @@ TARGET_FEATURES = [
     "diplo_disagreement",
 ]
 
+# Exporter ("_o") and importer ("_d") versions of side-specific column stems.
+_SIDE_NAMES = (("Exporter", "o"), ("Importer", "d"))
+_SIZE = {
+    side: [
+        f"{name}_{suffix}"
+        for name in (
+            "gdp",
+            "gdpcap",
+            "gdp_ppp",
+            "gdpcap_ppp",
+            "gdp_ppp_pwt",
+            "pop",
+            "pop_pwt",
+        )
+    ]
+    for side, suffix in _SIDE_NAMES
+}
+_START_UP = {
+    side: [
+        f"{name}_{suffix}"
+        for name in ("entry_cost", "entry_proc", "entry_time", "entry_tp")
+    ]
+    for side, suffix in _SIDE_NAMES
+}
+_CODES = {
+    side: [f"{name}_{suffix}" for name in ("country_id", "iso3", "iso3num")]
+    for side, suffix in _SIDE_NAMES
+}
+_MEMBERSHIP = {
+    side: [f"{name}_{suffix}" for name in ("gatt", "wto")]
+    for side, suffix in _SIDE_NAMES
+}
+CONTINUOUS_CONCEPTS = {
+    "Distance": ["dist", "distcap", *DISTANCE_COLUMNS[1:]],
+    "Exporter size": _SIZE["Exporter"],
+    "Importer size": _SIZE["Importer"],
+    "Exporter start-up costs": _START_UP["Exporter"],
+    "Importer start-up costs": _START_UP["Importer"],
+}
+CONCEPT_GROUPS = {
+    "Exporter country codes": _CODES["Exporter"],
+    "Importer country codes": _CODES["Importer"],
+    "Colonial ties": [
+        "heg_o",
+        "heg_d",
+        "col_dep",
+        "col_dep_ever",
+        "col45",
+        "comcol",
+        "col_dep_end_year",
+        "col_dep_end_conflict",
+        "empire",
+    ],
+    "Shared polity": ["sibling_ever", "sibling", "sever_year", "sib_conflict"],
+    "Common legal origin": [
+        "comleg_posttrans",
+        "comleg_pretrans",
+        "transition_legalchange",
+    ],
+    "Exporter legal origin": ["legal_new_o", "legal_old_o"],
+    "Importer legal origin": ["legal_new_d", "legal_old_d"],
+    "Trade agreements": ["fta_wto", "fta_wto_raw", "rta_type", "rta_coverage"],
+    "Common language": ["comlang_off", "comlang_ethno"],
+    "Exporter GATT/WTO membership": _MEMBERSHIP["Exporter"],
+    "Importer GATT/WTO membership": _MEMBERSHIP["Importer"],
+}
+# Other reports of the target flow, shown against it in the mirror-trade figure.
+TARGET_VERSIONS = [*MIRROR_COLUMNS, "manuf_tradeflow_baci"]
+# Source columns that share no concept with another column.
+UNGROUPED = [
+    "year",
+    "contig",
+    "comrelig",
+    "diplo_disagreement",
+    "scaled_sci_2021",
+    *(
+        f"{name}_{side}"
+        for name in (
+            "gmt_offset_2020",
+            "country_exists",
+            "gdp_source",
+            "pop_source",
+            "main_city_source",
+            "eu",
+        )
+        for side in SIDES
+    ),
+]
+# Source codes stored as numbers that identify a category, not a quantity.
+CATEGORICAL_CODES = {
+    "iso3num_o",
+    "iso3num_d",
+    "legal_old_o",
+    "legal_old_d",
+    "legal_new_o",
+    "legal_new_d",
+    "pop_source_o",
+    "pop_source_d",
+    "gdp_source_o",
+    "gdp_source_d",
+    "rta_type",
+    "rta_coverage",
+}
+# Years, counts and offsets: ordered but discrete.
+DISCRETE_CODES = {
+    "year",
+    "col_dep_end_year",
+    "sever_year",
+    "gmt_offset_2020_o",
+    "gmt_offset_2020_d",
+    "entry_proc_o",
+    "entry_proc_d",
+}
+TARGET = "tradeflow_baci"
+# Every source column with the decision taken for modelling and the reason.
+_KEEP, _TRANSFORM, _KEY, _TARGET = "keep", "keep (transformed)", "key/filter", "target"
+_DROP = "drop"
+FEATURE_DECISIONS: dict[str, tuple[str, str, str]] = {
+    "year": ("context", _KEEP, "Captures common shocks and changing coverage."),
+    "country_id_o": ("identifier", _KEY, "Joins exact previous-year GDP by entity."),
+    "country_id_d": ("identifier", _KEY, "Joins exact previous-year GDP by entity."),
+    "iso3_o": ("identifier", _KEY, "Pair key for the split and country effects."),
+    "iso3_d": ("identifier", _KEY, "Pair key for the split and country effects."),
+    "iso3num_o": ("identifier", _DROP, "Numeric duplicate of iso3_o."),
+    "iso3num_d": ("identifier", _DROP, "Numeric duplicate of iso3_d."),
+    "country_exists_o": (
+        "identifier",
+        _KEY,
+        "Filter: drop entities that no longer exist.",
+    ),
+    "country_exists_d": (
+        "identifier",
+        _KEY,
+        "Filter: drop entities that no longer exist.",
+    ),
+    "gmt_offset_2020_o": ("geography", _TRANSFORM, "Combined into time_gap."),
+    "gmt_offset_2020_d": ("geography", _TRANSFORM, "Combined into time_gap."),
+    "dist": ("geography", _TRANSFORM, "Core gravity distance; used as log_dist."),
+    "distcap": ("geography", _DROP, "Redundant with dist."),
+    "distw_harmonic": ("geography", _DROP, "Redundant with dist."),
+    "distw_arithmetic": ("geography", _DROP, "Redundant with dist."),
+    "distw_harmonic_jh": (
+        "geography",
+        _DROP,
+        "Redundant with dist; structurally missing from 2013 onward.",
+    ),
+    "distw_arithmetic_jh": (
+        "geography",
+        _DROP,
+        "Redundant with dist; structurally missing from 2013 onward.",
+    ),
+    "main_city_source_o": (
+        "metadata",
+        _DROP,
+        "Documents a data source, not a country trait.",
+    ),
+    "main_city_source_d": (
+        "metadata",
+        _DROP,
+        "Documents a data source, not a country trait.",
+    ),
+    "contig": ("geography", _KEEP, "Shared border; strong positive contrast."),
+    "diplo_disagreement": ("policy", _KEEP, "Political distance between partners."),
+    "scaled_sci_2021": ("social", _DROP, "Measured in 2021, after every target year."),
+    "comlang_off": ("culture", _KEEP, "Common official language."),
+    "comlang_ethno": ("culture", _KEEP, "Common spoken language."),
+    "comcol": ("history", _KEEP, "Common coloniser."),
+    "col45": ("history", _KEEP, "Colonial link after 1945."),
+    "legal_old_o": (
+        "institutions",
+        _KEEP,
+        "Legal origin before transition; marks former socialist law.",
+    ),
+    "legal_old_d": (
+        "institutions",
+        _KEEP,
+        "Legal origin before transition; marks former socialist law.",
+    ),
+    "legal_new_o": ("institutions", _KEEP, "Legal origin, as a category."),
+    "legal_new_d": ("institutions", _KEEP, "Legal origin, as a category."),
+    "comleg_pretrans": (
+        "institutions",
+        _KEEP,
+        "Common legal origin before transition; V = 0.77 with posttrans.",
+    ),
+    "comleg_posttrans": ("institutions", _KEEP, "Common legal origin today."),
+    "transition_legalchange": (
+        "institutions",
+        _DROP,
+        "Derivable from the two legal flags.",
+    ),
+    "comrelig": ("culture", _KEEP, "Religious proximity index."),
+    "heg_o": ("history", _KEEP, "Exporter was the coloniser: direction of the tie."),
+    "heg_d": ("history", _KEEP, "Importer was the coloniser: direction of the tie."),
+    "col_dep_ever": (
+        "history",
+        _DROP,
+        "Equals heg_o + heg_d; collinear with the kept pair.",
+    ),
+    "col_dep": ("history", _KEEP, "Dependency still in force."),
+    "col_dep_end_year": (
+        "history",
+        _DROP,
+        "Structurally missing: defined only for colonial pairs.",
+    ),
+    "col_dep_end_conflict": (
+        "history",
+        _DROP,
+        "Structurally missing: defined only for colonial pairs.",
+    ),
+    "empire": (
+        "history",
+        _DROP,
+        "Structurally missing: defined only for territories of one empire.",
+    ),
+    "sibling_ever": ("history", _KEEP, "Shared past polity."),
+    "sibling": ("history", _KEEP, "Still part of the same polity."),
+    "sever_year": (
+        "history",
+        _DROP,
+        "Structurally missing: defined only for pairs that were one country.",
+    ),
+    "sib_conflict": (
+        "history",
+        _DROP,
+        "Structurally missing: defined only for pairs that were one country.",
+    ),
+    "pop_o": ("size", _TRANSFORM, "Lagged one year and logged."),
+    "pop_d": ("size", _TRANSFORM, "Lagged one year and logged."),
+    "gdp_o": ("size", _TRANSFORM, "Core gravity mass; lagged one year and logged."),
+    "gdp_d": ("size", _TRANSFORM, "Core gravity mass; lagged one year and logged."),
+    "gdpcap_o": ("size", _DROP, "Equals GDP over population, both already used."),
+    "gdpcap_d": ("size", _DROP, "Equals GDP over population, both already used."),
+    "pop_source_o": ("metadata", _DROP, "Documents a data source."),
+    "pop_source_d": ("metadata", _DROP, "Documents a data source."),
+    "gdp_source_o": ("metadata", _DROP, "Documents a data source."),
+    "gdp_source_d": ("metadata", _DROP, "Documents a data source."),
+    "gdp_ppp_o": ("size", _DROP, "Alternative GDP measure; redundant, lower coverage."),
+    "gdp_ppp_d": ("size", _DROP, "Alternative GDP measure; redundant, lower coverage."),
+    "gdpcap_ppp_o": ("size", _DROP, "Alternative per-capita measure; redundant."),
+    "gdpcap_ppp_d": ("size", _DROP, "Alternative per-capita measure; redundant."),
+    "pop_pwt_o": ("size", _DROP, "Alternative population; redundant, lower coverage."),
+    "pop_pwt_d": ("size", _DROP, "Alternative population; redundant, lower coverage."),
+    "gdp_ppp_pwt_o": (
+        "size",
+        _DROP,
+        "Alternative GDP measure; redundant, lower coverage.",
+    ),
+    "gdp_ppp_pwt_d": (
+        "size",
+        _DROP,
+        "Alternative GDP measure; redundant, lower coverage.",
+    ),
+    "gatt_o": ("policy", _KEEP, "GATT membership."),
+    "gatt_d": ("policy", _KEEP, "GATT membership."),
+    "wto_o": ("policy", _KEEP, "WTO membership."),
+    "wto_d": ("policy", _KEEP, "WTO membership."),
+    "eu_o": ("policy", _KEEP, "EU membership."),
+    "eu_d": ("policy", _KEEP, "EU membership."),
+    "fta_wto": ("policy", _KEEP, "Trade agreement in force."),
+    "fta_wto_raw": ("policy", _DROP, "Unharmonised version of fta_wto."),
+    "rta_coverage": (
+        "policy",
+        _DROP,
+        "Structurally missing: defined only for pairs with an agreement.",
+    ),
+    "rta_type": (
+        "policy",
+        _DROP,
+        "Structurally missing: defined only for pairs with an agreement.",
+    ),
+    "entry_cost_o": (
+        "business",
+        _DROP,
+        "Structurally missing: not published before 2003 or in 2020.",
+    ),
+    "entry_cost_d": (
+        "business",
+        _DROP,
+        "Structurally missing: not published before 2003 or in 2020.",
+    ),
+    "entry_proc_o": (
+        "business",
+        _DROP,
+        "Structurally missing: not published before 2003 or in 2020.",
+    ),
+    "entry_proc_d": (
+        "business",
+        _DROP,
+        "Structurally missing: not published before 2003 or in 2020.",
+    ),
+    "entry_time_o": (
+        "business",
+        _DROP,
+        "Structurally missing: not published before 2003 or in 2020.",
+    ),
+    "entry_time_d": (
+        "business",
+        _DROP,
+        "Structurally missing: not published before 2003 or in 2020.",
+    ),
+    "entry_tp_o": (
+        "business",
+        _DROP,
+        "Structurally missing: not published before 2003 or in 2020.",
+    ),
+    "entry_tp_d": (
+        "business",
+        _DROP,
+        "Structurally missing: not published before 2003 or in 2020.",
+    ),
+    "tradeflow_comtrade_o": (
+        "trade",
+        _DROP,
+        "Leakage: same-year report of the target.",
+    ),
+    "tradeflow_comtrade_d": (
+        "trade",
+        _DROP,
+        "Leakage: same-year report of the target.",
+    ),
+    "tradeflow_baci": ("trade", _TARGET, "Prediction target, modelled in logs."),
+    "manuf_tradeflow_baci": ("trade", _DROP, "Leakage: a component of the target."),
+    "tradeflow_imf_o": ("trade", _DROP, "Leakage: same-year report of the target."),
+    "tradeflow_imf_d": ("trade", _DROP, "Leakage: same-year report of the target."),
+}
+# Thresholds applied to every source column, measured on the study population.
+REDUNDANT_SPEARMAN = 0.9
+MAX_MISSING_PCT = 30.0
+LEAKAGE = "1 leakage"
+DEFINITION_FUTURE = "2 measured after the target year"
+DEFINITION_DETERMINED = "3 determined by kept columns"
+DEFINITION_METADATA = "4 not an attribute of the pair"
+DEFINITION_SUPERSEDED = "5 superseded version"
+COVERAGE = "6 low coverage"
+REDUNDANT = "7 redundant"
+PASSES = "passes all rules"
+RULES = {
+    LEAKAGE: "Another report of the target flow",
+    DEFINITION_FUTURE: "Measured after every target year",
+    DEFINITION_DETERMINED: "An exact function of kept columns",
+    DEFINITION_METADATA: "Documents a source or a code, not the pair",
+    DEFINITION_SUPERSEDED: "Same variable before CEPII harmonised it",
+    COVERAGE: f"Missing in more than {MAX_MISSING_PCT:g}% of study rows",
+    REDUNDANT: f"|Spearman with a kept measure of the same quantity| >= "
+    f"{REDUNDANT_SPEARMAN}",
+}
+# Rules decided by definition rather than by a measured value.
+DEFINITIONAL_RULES = {
+    "scaled_sci_2021": DEFINITION_FUTURE,
+    "gdpcap_o": DEFINITION_DETERMINED,
+    "gdpcap_d": DEFINITION_DETERMINED,
+    "col_dep_ever": DEFINITION_DETERMINED,
+    "transition_legalchange": DEFINITION_DETERMINED,
+    "iso3num_o": DEFINITION_METADATA,
+    "iso3num_d": DEFINITION_METADATA,
+    "main_city_source_o": DEFINITION_METADATA,
+    "main_city_source_d": DEFINITION_METADATA,
+    "pop_source_o": DEFINITION_METADATA,
+    "pop_source_d": DEFINITION_METADATA,
+    "gdp_source_o": DEFINITION_METADATA,
+    "gdp_source_d": DEFINITION_METADATA,
+    "fta_wto_raw": DEFINITION_SUPERSEDED,
+}
+# Kept counterpart used to measure the redundancy of a dropped column.
+COUNTERPARTS = {
+    "distcap": "dist",
+    "distw_harmonic": "dist",
+    "distw_arithmetic": "dist",
+    "distw_harmonic_jh": "dist",
+    "distw_arithmetic_jh": "dist",
+    "gdp_ppp_o": "gdp_o",
+    "gdp_ppp_d": "gdp_d",
+    "gdpcap_ppp_o": "gdpcap_o",
+    "gdpcap_ppp_d": "gdpcap_d",
+    "pop_pwt_o": "pop_o",
+    "pop_pwt_d": "pop_d",
+    "gdp_ppp_pwt_o": "gdp_o",
+    "gdp_ppp_pwt_d": "gdp_d",
+}
+
 
 def active_links(raw: pd.DataFrame) -> pd.DataFrame:
     """Keep cross-border observations between existing economies in target years.
@@ -44,7 +425,7 @@ def active_links(raw: pd.DataFrame) -> pd.DataFrame:
         Raw observations restricted to existing cross-border country pairs.
     """
     return raw.loc[
-        raw.year.between(1996, 2020)
+        raw.year.between(*TARGET_YEARS)
         & raw.country_exists_o.eq(1)
         & raw.country_exists_d.eq(1)
         & raw.iso3_o.notna()
@@ -313,86 +694,6 @@ def column_overview(raw: pd.DataFrame) -> pd.DataFrame:
     )
 
 
-def _sides(*names: str) -> dict[str, list[str]]:
-    """Return exporter and importer versions of side-specific columns.
-
-    Args:
-        names: Column stems shared by both sides, such as "gdp".
-
-    Returns:
-        Exporter ("_o") and importer ("_d") column names keyed by side.
-    """
-    return {
-        side: [f"{name}_{suffix}" for name in names]
-        for side, suffix in (("Exporter", "o"), ("Importer", "d"))
-    }
-
-
-_SIZE = _sides(
-    "gdp", "gdpcap", "gdp_ppp", "gdpcap_ppp", "gdp_ppp_pwt", "pop", "pop_pwt"
-)
-_START_UP = _sides("entry_cost", "entry_proc", "entry_time", "entry_tp")
-_CODES = _sides("country_id", "iso3", "iso3num")
-_MEMBERSHIP = _sides("gatt", "wto")
-
-CONTINUOUS_CONCEPTS = {
-    "Distance": ["dist", "distcap", *DISTANCE_COLUMNS[1:]],
-    "Exporter size": _SIZE["Exporter"],
-    "Importer size": _SIZE["Importer"],
-    "Exporter start-up costs": _START_UP["Exporter"],
-    "Importer start-up costs": _START_UP["Importer"],
-}
-CONCEPT_GROUPS = {
-    "Exporter country codes": _CODES["Exporter"],
-    "Importer country codes": _CODES["Importer"],
-    "Colonial ties": [
-        "heg_o",
-        "heg_d",
-        "col_dep",
-        "col_dep_ever",
-        "col45",
-        "comcol",
-        "col_dep_end_year",
-        "col_dep_end_conflict",
-        "empire",
-    ],
-    "Shared polity": ["sibling_ever", "sibling", "sever_year", "sib_conflict"],
-    "Common legal origin": [
-        "comleg_posttrans",
-        "comleg_pretrans",
-        "transition_legalchange",
-    ],
-    "Exporter legal origin": ["legal_new_o", "legal_old_o"],
-    "Importer legal origin": ["legal_new_d", "legal_old_d"],
-    "Trade agreements": ["fta_wto", "fta_wto_raw", "rta_type", "rta_coverage"],
-    "Common language": ["comlang_off", "comlang_ethno"],
-    "Exporter GATT/WTO membership": _MEMBERSHIP["Exporter"],
-    "Importer GATT/WTO membership": _MEMBERSHIP["Importer"],
-}
-# Other reports of the target flow, shown against it in the mirror-trade figure.
-TARGET_VERSIONS = [*MIRROR_COLUMNS, "manuf_tradeflow_baci"]
-# Source columns that share no concept with another column.
-UNGROUPED = [
-    "year",
-    "contig",
-    "comrelig",
-    "diplo_disagreement",
-    "scaled_sci_2021",
-    *(
-        f"{name}_{side}"
-        for name in (
-            "gmt_offset_2020",
-            "country_exists",
-            "gdp_source",
-            "pop_source",
-            "main_city_source",
-            "eu",
-        )
-        for side in SIDES
-    ),
-]
-
-
 def concept_associations(
     study: pd.DataFrame,
 ) -> tuple[dict[str, pd.DataFrame], pd.DataFrame]:
@@ -540,34 +841,6 @@ def target_correlation(
         }
     table = pd.DataFrame.from_dict(rows, orient="index")
     return table.loc[table.spearman.abs().sort_values(ascending=False).index]
-
-
-# Source codes stored as numbers that identify a category, not a quantity.
-CATEGORICAL_CODES = {
-    "iso3num_o",
-    "iso3num_d",
-    "legal_old_o",
-    "legal_old_d",
-    "legal_new_o",
-    "legal_new_d",
-    "pop_source_o",
-    "pop_source_d",
-    "gdp_source_o",
-    "gdp_source_d",
-    "rta_type",
-    "rta_coverage",
-}
-# Years, counts and offsets: ordered but discrete.
-DISCRETE_CODES = {
-    "year",
-    "col_dep_end_year",
-    "sever_year",
-    "gmt_offset_2020_o",
-    "gmt_offset_2020_d",
-    "entry_proc_o",
-    "entry_proc_d",
-}
-TARGET = "tradeflow_baci"
 
 
 def column_roles(raw: pd.DataFrame) -> dict[str, pd.Index]:
@@ -1072,275 +1345,6 @@ def outlier_shares(frame: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
             "skew_log": logs.skew(),
         }
     return pd.DataFrame.from_dict(rows, orient="index")
-
-
-# Every source column with the decision taken for modelling and the reason.
-_KEEP, _TRANSFORM, _KEY, _TARGET = "keep", "keep (transformed)", "key/filter", "target"
-_DROP = "drop"
-FEATURE_DECISIONS: dict[str, tuple[str, str, str]] = {
-    "year": ("context", _KEEP, "Captures common shocks and changing coverage."),
-    "country_id_o": ("identifier", _KEY, "Joins exact previous-year GDP by entity."),
-    "country_id_d": ("identifier", _KEY, "Joins exact previous-year GDP by entity."),
-    "iso3_o": ("identifier", _KEY, "Pair key for the split and country effects."),
-    "iso3_d": ("identifier", _KEY, "Pair key for the split and country effects."),
-    "iso3num_o": ("identifier", _DROP, "Numeric duplicate of iso3_o."),
-    "iso3num_d": ("identifier", _DROP, "Numeric duplicate of iso3_d."),
-    "country_exists_o": (
-        "identifier",
-        _KEY,
-        "Filter: drop entities that no longer exist.",
-    ),
-    "country_exists_d": (
-        "identifier",
-        _KEY,
-        "Filter: drop entities that no longer exist.",
-    ),
-    "gmt_offset_2020_o": ("geography", _TRANSFORM, "Combined into time_gap."),
-    "gmt_offset_2020_d": ("geography", _TRANSFORM, "Combined into time_gap."),
-    "dist": ("geography", _TRANSFORM, "Core gravity distance; used as log_dist."),
-    "distcap": ("geography", _DROP, "Redundant with dist."),
-    "distw_harmonic": ("geography", _DROP, "Redundant with dist."),
-    "distw_arithmetic": ("geography", _DROP, "Redundant with dist."),
-    "distw_harmonic_jh": (
-        "geography",
-        _DROP,
-        "Redundant with dist; structurally missing from 2013 onward.",
-    ),
-    "distw_arithmetic_jh": (
-        "geography",
-        _DROP,
-        "Redundant with dist; structurally missing from 2013 onward.",
-    ),
-    "main_city_source_o": (
-        "metadata",
-        _DROP,
-        "Documents a data source, not a country trait.",
-    ),
-    "main_city_source_d": (
-        "metadata",
-        _DROP,
-        "Documents a data source, not a country trait.",
-    ),
-    "contig": ("geography", _KEEP, "Shared border; strong positive contrast."),
-    "diplo_disagreement": ("policy", _KEEP, "Political distance between partners."),
-    "scaled_sci_2021": ("social", _DROP, "Measured in 2021, after every target year."),
-    "comlang_off": ("culture", _KEEP, "Common official language."),
-    "comlang_ethno": ("culture", _KEEP, "Common spoken language."),
-    "comcol": ("history", _KEEP, "Common coloniser."),
-    "col45": ("history", _KEEP, "Colonial link after 1945."),
-    "legal_old_o": (
-        "institutions",
-        _KEEP,
-        "Legal origin before transition; marks former socialist law.",
-    ),
-    "legal_old_d": (
-        "institutions",
-        _KEEP,
-        "Legal origin before transition; marks former socialist law.",
-    ),
-    "legal_new_o": ("institutions", _KEEP, "Legal origin, as a category."),
-    "legal_new_d": ("institutions", _KEEP, "Legal origin, as a category."),
-    "comleg_pretrans": (
-        "institutions",
-        _KEEP,
-        "Common legal origin before transition; V = 0.77 with posttrans.",
-    ),
-    "comleg_posttrans": ("institutions", _KEEP, "Common legal origin today."),
-    "transition_legalchange": (
-        "institutions",
-        _DROP,
-        "Derivable from the two legal flags.",
-    ),
-    "comrelig": ("culture", _KEEP, "Religious proximity index."),
-    "heg_o": ("history", _KEEP, "Exporter was the coloniser: direction of the tie."),
-    "heg_d": ("history", _KEEP, "Importer was the coloniser: direction of the tie."),
-    "col_dep_ever": (
-        "history",
-        _DROP,
-        "Equals heg_o + heg_d; collinear with the kept pair.",
-    ),
-    "col_dep": ("history", _KEEP, "Dependency still in force."),
-    "col_dep_end_year": (
-        "history",
-        _DROP,
-        "Structurally missing: defined only for colonial pairs.",
-    ),
-    "col_dep_end_conflict": (
-        "history",
-        _DROP,
-        "Structurally missing: defined only for colonial pairs.",
-    ),
-    "empire": (
-        "history",
-        _DROP,
-        "Structurally missing: defined only for territories of one empire.",
-    ),
-    "sibling_ever": ("history", _KEEP, "Shared past polity."),
-    "sibling": ("history", _KEEP, "Still part of the same polity."),
-    "sever_year": (
-        "history",
-        _DROP,
-        "Structurally missing: defined only for pairs that were one country.",
-    ),
-    "sib_conflict": (
-        "history",
-        _DROP,
-        "Structurally missing: defined only for pairs that were one country.",
-    ),
-    "pop_o": ("size", _TRANSFORM, "Lagged one year and logged."),
-    "pop_d": ("size", _TRANSFORM, "Lagged one year and logged."),
-    "gdp_o": ("size", _TRANSFORM, "Core gravity mass; lagged one year and logged."),
-    "gdp_d": ("size", _TRANSFORM, "Core gravity mass; lagged one year and logged."),
-    "gdpcap_o": ("size", _DROP, "Equals GDP over population, both already used."),
-    "gdpcap_d": ("size", _DROP, "Equals GDP over population, both already used."),
-    "pop_source_o": ("metadata", _DROP, "Documents a data source."),
-    "pop_source_d": ("metadata", _DROP, "Documents a data source."),
-    "gdp_source_o": ("metadata", _DROP, "Documents a data source."),
-    "gdp_source_d": ("metadata", _DROP, "Documents a data source."),
-    "gdp_ppp_o": ("size", _DROP, "Alternative GDP measure; redundant, lower coverage."),
-    "gdp_ppp_d": ("size", _DROP, "Alternative GDP measure; redundant, lower coverage."),
-    "gdpcap_ppp_o": ("size", _DROP, "Alternative per-capita measure; redundant."),
-    "gdpcap_ppp_d": ("size", _DROP, "Alternative per-capita measure; redundant."),
-    "pop_pwt_o": ("size", _DROP, "Alternative population; redundant, lower coverage."),
-    "pop_pwt_d": ("size", _DROP, "Alternative population; redundant, lower coverage."),
-    "gdp_ppp_pwt_o": (
-        "size",
-        _DROP,
-        "Alternative GDP measure; redundant, lower coverage.",
-    ),
-    "gdp_ppp_pwt_d": (
-        "size",
-        _DROP,
-        "Alternative GDP measure; redundant, lower coverage.",
-    ),
-    "gatt_o": ("policy", _KEEP, "GATT membership."),
-    "gatt_d": ("policy", _KEEP, "GATT membership."),
-    "wto_o": ("policy", _KEEP, "WTO membership."),
-    "wto_d": ("policy", _KEEP, "WTO membership."),
-    "eu_o": ("policy", _KEEP, "EU membership."),
-    "eu_d": ("policy", _KEEP, "EU membership."),
-    "fta_wto": ("policy", _KEEP, "Trade agreement in force."),
-    "fta_wto_raw": ("policy", _DROP, "Unharmonised version of fta_wto."),
-    "rta_coverage": (
-        "policy",
-        _DROP,
-        "Structurally missing: defined only for pairs with an agreement.",
-    ),
-    "rta_type": (
-        "policy",
-        _DROP,
-        "Structurally missing: defined only for pairs with an agreement.",
-    ),
-    "entry_cost_o": (
-        "business",
-        _DROP,
-        "Structurally missing: not published before 2003 or in 2020.",
-    ),
-    "entry_cost_d": (
-        "business",
-        _DROP,
-        "Structurally missing: not published before 2003 or in 2020.",
-    ),
-    "entry_proc_o": (
-        "business",
-        _DROP,
-        "Structurally missing: not published before 2003 or in 2020.",
-    ),
-    "entry_proc_d": (
-        "business",
-        _DROP,
-        "Structurally missing: not published before 2003 or in 2020.",
-    ),
-    "entry_time_o": (
-        "business",
-        _DROP,
-        "Structurally missing: not published before 2003 or in 2020.",
-    ),
-    "entry_time_d": (
-        "business",
-        _DROP,
-        "Structurally missing: not published before 2003 or in 2020.",
-    ),
-    "entry_tp_o": (
-        "business",
-        _DROP,
-        "Structurally missing: not published before 2003 or in 2020.",
-    ),
-    "entry_tp_d": (
-        "business",
-        _DROP,
-        "Structurally missing: not published before 2003 or in 2020.",
-    ),
-    "tradeflow_comtrade_o": (
-        "trade",
-        _DROP,
-        "Leakage: same-year report of the target.",
-    ),
-    "tradeflow_comtrade_d": (
-        "trade",
-        _DROP,
-        "Leakage: same-year report of the target.",
-    ),
-    "tradeflow_baci": ("trade", _TARGET, "Prediction target, modelled in logs."),
-    "manuf_tradeflow_baci": ("trade", _DROP, "Leakage: a component of the target."),
-    "tradeflow_imf_o": ("trade", _DROP, "Leakage: same-year report of the target."),
-    "tradeflow_imf_d": ("trade", _DROP, "Leakage: same-year report of the target."),
-}
-# Thresholds applied to every source column, measured on the study population.
-REDUNDANT_SPEARMAN = 0.9
-MAX_MISSING_PCT = 30.0
-
-LEAKAGE = "1 leakage"
-DEFINITION_FUTURE = "2 measured after the target year"
-DEFINITION_DETERMINED = "3 determined by kept columns"
-DEFINITION_METADATA = "4 not an attribute of the pair"
-DEFINITION_SUPERSEDED = "5 superseded version"
-COVERAGE = "6 low coverage"
-REDUNDANT = "7 redundant"
-PASSES = "passes all rules"
-RULES = {
-    LEAKAGE: "Another report of the target flow",
-    DEFINITION_FUTURE: "Measured after every target year",
-    DEFINITION_DETERMINED: "An exact function of kept columns",
-    DEFINITION_METADATA: "Documents a source or a code, not the pair",
-    DEFINITION_SUPERSEDED: "Same variable before CEPII harmonised it",
-    COVERAGE: f"Missing in more than {MAX_MISSING_PCT:g}% of study rows",
-    REDUNDANT: f"|Spearman with a kept measure of the same quantity| >= "
-    f"{REDUNDANT_SPEARMAN}",
-}
-# Rules decided by definition rather than by a measured value.
-DEFINITIONAL_RULES = {
-    "scaled_sci_2021": DEFINITION_FUTURE,
-    "gdpcap_o": DEFINITION_DETERMINED,
-    "gdpcap_d": DEFINITION_DETERMINED,
-    "col_dep_ever": DEFINITION_DETERMINED,
-    "transition_legalchange": DEFINITION_DETERMINED,
-    "iso3num_o": DEFINITION_METADATA,
-    "iso3num_d": DEFINITION_METADATA,
-    "main_city_source_o": DEFINITION_METADATA,
-    "main_city_source_d": DEFINITION_METADATA,
-    "pop_source_o": DEFINITION_METADATA,
-    "pop_source_d": DEFINITION_METADATA,
-    "gdp_source_o": DEFINITION_METADATA,
-    "gdp_source_d": DEFINITION_METADATA,
-    "fta_wto_raw": DEFINITION_SUPERSEDED,
-}
-# Kept counterpart used to measure the redundancy of a dropped column.
-COUNTERPARTS = {
-    "distcap": "dist",
-    "distw_harmonic": "dist",
-    "distw_arithmetic": "dist",
-    "distw_harmonic_jh": "dist",
-    "distw_arithmetic_jh": "dist",
-    "gdp_ppp_o": "gdp_o",
-    "gdp_ppp_d": "gdp_d",
-    "gdpcap_ppp_o": "gdpcap_o",
-    "gdpcap_ppp_d": "gdpcap_d",
-    "pop_pwt_o": "pop_o",
-    "pop_pwt_d": "pop_d",
-    "gdp_ppp_pwt_o": "gdp_o",
-    "gdp_ppp_pwt_d": "gdp_d",
-}
 
 
 def _apply_rule(row: pd.Series) -> str:

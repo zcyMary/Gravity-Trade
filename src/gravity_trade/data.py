@@ -7,11 +7,14 @@ from zipfile import ZipFile
 
 import pandas as pd
 
+from gravity_trade.config import CONFIG
 from gravity_trade.paths import RAW
 
 RELEASE = "Gravity_csv_V202211.zip"
 URL = "https://www.cepii.fr/DATA_DOWNLOAD/gravity/data/" + RELEASE
 SHA256 = "7ffea0510a536587f2f9295bbafef4a312a36b366acc256eb6d9770fe35e44b1"
+# Calendar years read from the archive (config.yaml); the first supplies lags.
+FIRST_YEAR, LAST_YEAR = CONFIG["years"]
 SIDES = ("o", "d")
 MACRO = ("gdp", "pop", "gdpcap")
 GEOGRAPHY = [
@@ -74,7 +77,7 @@ COLUMNS = [
 
 
 def load_data(
-    years: tuple[int, int] = (1995, 2020),
+    years: tuple[int, int] = (FIRST_YEAR, LAST_YEAR),
     raw_dir: Path = RAW,
     force_download: bool = False,
     *,

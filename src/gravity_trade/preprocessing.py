@@ -5,10 +5,20 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from gravity_trade.data import GEOGRAPHY, MACRO, POLICY, SIDES, load_data
+from gravity_trade.data import (
+    FIRST_YEAR,
+    GEOGRAPHY,
+    LAST_YEAR,
+    MACRO,
+    POLICY,
+    SIDES,
+    load_data,
+)
 from gravity_trade.feature_metadata import FEATURE_METADATA
 from gravity_trade.paths import MODEL_RESULTS, PREPARED
 
+# Modelled trade years: the first extracted year only supplies lagged values.
+TARGET_YEARS = (FIRST_YEAR + 1, LAST_YEAR)
 CORE = ["log_gdp_o_lag", "log_gdp_d_lag", "log_dist"]
 LEGAL_ORIGINS = ["legal_new_o", "legal_new_d", "legal_old_o", "legal_old_d"]
 LINKS = [*GEOGRAPHY, "time_gap", *LEGAL_ORIGINS]
@@ -60,7 +70,7 @@ def lagged_links(raw: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:
     ).drop_duplicates()
     macro = macro.groupby(["country_id", "year"], as_index=False)[list(MACRO)].median()
     macro["year"] += 1
-    data = data.loc[data.year.between(1996, 2020)].copy()
+    data = data.loc[data.year.between(*TARGET_YEARS)].copy()
     counts["target_years"] = len(data)
     data = data.loc[data.tradeflow_baci.gt(0)].copy()
     counts["positive_baci"] = len(data)
@@ -167,7 +177,10 @@ def validate_prepared(data: pd.DataFrame) -> None:
     """
     if data.empty or not np.isfinite(data[["log_trade", "tradeflow_baci"]]).all().all():
         raise ValueError("Prepared data must have finite trade targets.")
-    if not data.tradeflow_baci.gt(0).all() or not data.year.between(1996, 2020).all():
+    if (
+        not data.tradeflow_baci.gt(0).all()
+        or not data.year.between(*TARGET_YEARS).all()
+    ):
         raise ValueError("Invalid prepared trade amount or year.")
     if not np.allclose(
         data.log_trade, np.log(data.tradeflow_baci), rtol=1e-7, atol=1e-8
