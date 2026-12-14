@@ -40,6 +40,49 @@ def stopping_point(loss: np.ndarray, patience: int, minimum: float) -> tuple[int
     return best_round, len(loss)
 
 
+# Patience values replayed on the recorded curve besides the configured one.
+PATIENCE_CHECKS = (5, 10, 20, 50, 100)
+
+
+def stopping_rules(loss: np.ndarray, patience: int, minimum: float) -> pd.DataFrame:
+    """Replay early stopping on one loss trajectory under several rules.
+
+    The configured patience is replayed with no minimum improvement, with
+    0.002 and with the configured minimum. Each value in PATIENCE_CHECKS is
+    replayed with the configured minimum, so the table shows whether a longer
+    patience would have chosen a different tree.
+
+    Args:
+        loss: Validation loss in training order, starting at the first tree.
+        patience: Configured number of trees without improvement before stopping.
+        minimum: Configured minimum improvement.
+
+    Returns:
+        One row per rule with the best and stopping iterations, the loss at the
+        best tree, the lowest loss after the stop, and the gap to the lowest
+        loss on the whole trajectory.
+    """
+    rules = {(patience, delta) for delta in (0.0, 0.002, minimum)}
+    rules |= {(rounds, minimum) for rounds in PATIENCE_CHECKS}
+    rows = []
+    for rounds, delta in sorted(rules):
+        best, stop = stopping_point(loss, rounds, delta)
+        rows.append(
+            {
+                "patience": rounds,
+                "min_delta": delta,
+                "best_iteration": best,
+                "stopping_iteration": stop,
+                "best_at_stop_mse": float(loss[best - 1]),
+                "best_after_stop_mse": float(loss[stop:].min())
+                if stop < len(loss)
+                else float("nan"),
+                "gap_to_curve_best": float(loss[best - 1] - loss.min()),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
 def learning_curve(train: pd.DataFrame, parameters: dict[str, Any], out: Path) -> None:
     """Replay one inner split beyond both early-stopping thresholds.
 
@@ -79,26 +122,15 @@ def learning_curve(train: pd.DataFrame, parameters: dict[str, Any], out: Path) -
             "validation_mse": history["validation"]["l2"],
         }
     )
-    markers = []
-    for delta in sorted({0.0, 0.002, float(settings["stopping_min_delta"])}):
-        best, stop = stopping_point(
-            trace.validation_mse.to_numpy(), settings["stopping_rounds"], delta
-        )
-        markers.append(
-            {
-                "min_delta": delta,
-                "best_iteration": best,
-                "stopping_iteration": stop,
-                "best_at_stop_mse": float(trace.validation_mse.iloc[best - 1]),
-                "best_after_stop_mse": float(trace.validation_mse.iloc[stop:].min())
-                if stop < len(trace)
-                else float("nan"),
-            }
-        )
-    marks = pd.DataFrame(markers)
+    patience = int(settings["stopping_rounds"])
+    marks = stopping_rules(
+        trace.validation_mse.to_numpy(),
+        patience,
+        float(settings["stopping_min_delta"]),
+    )
     trace.to_csv(out / "learning_curve.csv", index=False)
     marks.to_csv(out / "learning_curve_stops.csv", index=False)
-    plot_learning_curve(trace, marks, out)
+    plot_learning_curve(trace, marks.loc[marks.patience.eq(patience)], out)
 
 
 def validate_dalex_pdp(
