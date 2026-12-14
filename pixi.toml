@@ -33,7 +33,6 @@ pre-commit = "*"
 [tasks]
 prepare = "gravity-prepare"
 train = "gravity-train"
-design-check = "python -m gravity_trade.design_check"
 test = "pytest -q"
 notebook = "jupyter lab"
 results-notebook = "jupyter nbconvert --to notebook --execute --inplace notebooks/executed/model_results.ipynb"
