@@ -66,7 +66,7 @@ _MEMBERSHIP = {
     for side, suffix in _SIDE_NAMES
 }
 CONTINUOUS_CONCEPTS = {
-    "Distance": ["dist", "distcap", *DISTANCE_COLUMNS[1:]],
+    "Distance": ["dist", *DISTANCE_COLUMNS],
     "Exporter size": _SIZE["Exporter"],
     "Importer size": _SIZE["Importer"],
     "Exporter start-up costs": _START_UP["Exporter"],
@@ -99,7 +99,7 @@ CONCEPT_GROUPS = {
     "Exporter GATT/WTO membership": _MEMBERSHIP["Exporter"],
     "Importer GATT/WTO membership": _MEMBERSHIP["Importer"],
 }
-# Other reports of the target flow, shown against it in the mirror-trade figure.
+# Other reports of the target flow: the leakage rule drops them.
 TARGET_VERSIONS = [*MIRROR_COLUMNS, "manuf_tradeflow_baci"]
 # Source columns that share no concept with another column.
 UNGROUPED = [
@@ -1115,20 +1115,6 @@ def ordered_associations(
     return pd.DataFrame.from_dict(rows, orient="index")
 
 
-def _group_trade(values: pd.Series) -> str:
-    """Format the size, mean and median of one group's outcome values.
-
-    Args:
-        values: Outcome values in the group.
-
-    Returns:
-        "rows | mean | median", or "0" for an empty group.
-    """
-    if values.empty:
-        return "0"
-    return f"{len(values):,} | {values.mean():.2f} | {values.median():.2f}"
-
-
 def _trade_statistics(values: pd.Series, label: str) -> dict[str, float | int]:
     """Return separately named outcome statistics for one group.
 
@@ -1151,8 +1137,6 @@ def binary_associations(
     frame: pd.DataFrame,
     outcome: pd.Series,
     columns: pd.Index,
-    *,
-    expanded: bool = False,
 ) -> pd.DataFrame:
     """Summarize the outcome for each value of every binary flag.
 
@@ -1160,11 +1144,10 @@ def binary_associations(
         frame: Observations aligned with outcome.
         outcome: Outcome values.
         columns: Binary indicator columns.
-        expanded: Return separate columns for counts, means, and medians.
 
     Returns:
-        One row per flag with "rows | mean | median" for 0, 1 and missing,
-        and the mean difference between ones and zeros.
+        One row per flag with the row count, mean and median outcome for 0, 1
+        and missing, and the mean difference between ones and zeros.
     """
     rows = {}
     for name in columns:
@@ -1174,12 +1157,9 @@ def binary_associations(
             "1": outcome[x.eq(1)],
             "missing": outcome[x.isna()],
         }
-        stats: dict[str, str | int | float] = {}
+        stats: dict[str, int | float] = {}
         for label, values in groups.items():
-            if expanded:
-                stats.update(_trade_statistics(values, label))
-            else:
-                stats[label] = _group_trade(values)
+            stats.update(_trade_statistics(values, label))
         stats["mean_1_minus_0"] = groups["1"].mean() - groups["0"].mean()
         rows[name] = stats
     return pd.DataFrame.from_dict(rows, orient="index")
@@ -1190,8 +1170,6 @@ def nominal_associations(
     outcome: pd.Series,
     columns: pd.Index,
     top: int = 3,
-    *,
-    expanded: bool = False,
 ) -> pd.DataFrame:
     """Summarize the outcome for the most frequent levels of each category.
 
@@ -1200,10 +1178,10 @@ def nominal_associations(
         outcome: Outcome values.
         columns: Nominal columns.
         top: Number of most frequent levels to show.
-        expanded: Return separate columns for levels and outcome statistics.
 
     Returns:
-        One row per column; each rank cell is "level | rows | mean | median".
+        One row per column with the level, row count, mean and median outcome
+        for each of the top levels.
     """
     rows = {}
     for name in columns:
@@ -1215,11 +1193,8 @@ def nominal_associations(
             present = rank < len(levels)
             value = levels[rank] if present else "—"
             values = outcome[x.eq(value)] if present else outcome.iloc[:0]
-            if expanded:
-                stats[f"{label}_value"] = str(value)
-                stats.update(_trade_statistics(values, label))
-            else:
-                stats[label] = f"{value} | {_group_trade(values)}" if present else "—"
+            stats[f"{label}_value"] = str(value)
+            stats.update(_trade_statistics(values, label))
         rows[name] = stats
     return pd.DataFrame.from_dict(rows, orient="index")
 
@@ -1328,6 +1303,14 @@ def outlier_shares(frame: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
     """
 
     def beyond(values: pd.Series) -> float:
+        """Return the percent of values outside the Tukey fences.
+
+        Args:
+            values: Observed values of one column.
+
+        Returns:
+            Percent of values below Q1 - 1.5 IQR or above Q3 + 1.5 IQR.
+        """
         q1, q3 = values.quantile([0.25, 0.75])
         fence = 1.5 * (q3 - q1)
         return 100 * (values.lt(q1 - fence) | values.gt(q3 + fence)).mean()

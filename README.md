@@ -47,8 +47,6 @@ To try different hyperparameters, edit [config.yaml](config.yaml) and rerun `tra
 
 `train` writes every result to `results/model_results/`. Start with `results/model_results/metrics.csv` for the held-out comparison of GLM, LightGBM, and the baselines. Higher R² and lower MSE indicate better performance on the log-export target. The CV files record how parameters were selected using training data. Open `predicted_actual.png` for a visual comparison and `pdp.png` to see how predictions vary with the most important features. `search_history.png` shows the LightGBM search trial by trial, and `year_errors.png` compares both models' holdout errors by year.
 
-If your submission ZIP contains `reference_results/`, it includes saved evaluation tables and figures that you can inspect before running the project. Your own run writes to `results/model_results/`.
-
 | Path | What it contains |
 | --- | --- |
 | `data/raw/Gravity_csv_V202211.zip` | Verified source archive |

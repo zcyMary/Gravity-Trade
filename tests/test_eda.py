@@ -211,7 +211,8 @@ def test_binary_associations_contrast() -> None:
     outcome = pd.Series([1.0, 3.0, 6.0, 9.0])
     table = binary_associations(frame, outcome, pd.Index(["flag"]))
     assert table.at["flag", "mean_1_minus_0"] == pytest.approx(4.0)
-    assert table.at["flag", "missing"] == "1 | 9.00 | 9.00"
+    assert table.at["flag", "missing_rows"] == 1
+    assert table.at["flag", "missing_mean"] == pytest.approx(9.0)
 
 
 def test_show_displays_saved_figure(
