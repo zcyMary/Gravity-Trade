@@ -35,7 +35,7 @@ def test_all_columns_are_opt_in(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Read every source column only when asked, and COLUMNS otherwise."""
-    columns = [*data.COLUMNS, *data.EDA_COLUMNS, "unused"]
+    columns = [*data.COLUMNS, *data.MIRROR_COLUMNS, *data.DISTANCE_COLUMNS, "unused"]
     records = pd.DataFrame({column: [2020] for column in columns})
     archive = tmp_path / data.RELEASE
     with ZipFile(archive, "w") as zipped:
