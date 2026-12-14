@@ -78,16 +78,37 @@ class ExperimentSettings(StrictSettings):
     """Schema for the entire versioned experiment configuration."""
 
     seed: Annotated[int, Field(ge=0, le=2**32 - 1)]
+    years: Annotated[list[int], Field(min_length=2, max_length=2)]
     test_size: Fraction
     folds: Annotated[int, Field(ge=2)]
     tuning_fraction: Annotated[float, Field(gt=0, le=1)]
-    future_start: Annotated[int, Field(ge=1997, le=2020)]
+    future_start: int
     bootstrap_repeats: PositiveInt
     diagnostic_sample: PositiveInt
     glm: GLMSettings
     lgbm: LightGBMSettings
     # Optional: only the design check reads it, so the main run works without it.
     design_check: list[DesignSettings] = []
+
+    @model_validator(mode="after")
+    def validate_years(self) -> "ExperimentSettings":
+        """Check the year window and that the future split falls inside it.
+
+        The first modelled year is one after the first extracted year, and the
+        future split needs at least one earlier modelled year for training.
+
+        Args:
+            None.
+
+        Returns:
+            The validated experiment settings object.
+        """
+        first, last = self.years
+        if first + 1 >= last:
+            raise ValueError("years must span at least two modelled years.")
+        if not first + 2 <= self.future_start <= last:
+            raise ValueError(f"future_start must lie between {first + 2} and {last}.")
+        return self
 
 
 def load_config(path: Path = ROOT / "config.yaml") -> dict[str, Any]:
