@@ -12,7 +12,7 @@ import pytest
 from gravity_trade import results_report
 from gravity_trade.paths import MODEL_RESULTS
 
-NOTEBOOK = Path(__file__).parents[1] / "notebooks" / "model_results.ipynb"
+NOTEBOOK = Path(__file__).parents[1] / "notebooks" / "executed" / "model_results.ipynb"
 
 
 def test_glm_search_reads_both_rounds() -> None:
