@@ -33,6 +33,6 @@ DATA = ROOT / "data"
 RAW = DATA / "raw"
 PREPARED = DATA / "gravity.parquet"
 RESULTS = ROOT / "results"
-# Everything the prepare, train and design-check commands write; the EDA
+# Everything the prepare and train commands write; the EDA
 # notebook writes its figures to RESULTS / "eda".
 MODEL_RESULTS = RESULTS / "model_results"
