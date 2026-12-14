@@ -36,7 +36,7 @@ class LightGBMSettings(StrictSettings):
     num_leaves: Annotated[
         list[Annotated[int, Field(ge=2)]], Field(min_length=2, max_length=2)
     ]
-    min_child_samples: Annotated[list[PositiveInt], Field(min_length=2, max_length=2)]
+    min_child_weight: Annotated[list[PositiveFloat], Field(min_length=2, max_length=2)]
     max_estimators: PositiveInt
     stopping_rounds: PositiveInt
     stopping_min_delta: Annotated[float, Field(ge=0)]
@@ -56,7 +56,7 @@ class LightGBMSettings(StrictSettings):
         for name in (
             "learning_rate",
             "num_leaves",
-            "min_child_samples",
+            "min_child_weight",
         ):
             lower, upper = getattr(self, name)
             if lower > upper:

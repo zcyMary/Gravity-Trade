@@ -20,7 +20,7 @@ GLM_SETTINGS = {
     "param_features__spline__basis__n_knots": "n_knots",
 }
 # LightGBM settings that Optuna samples on a log scale.
-LOG_SCALE = {"learning_rate"}
+LOG_SCALE = {"learning_rate", "min_child_weight"}
 
 
 def glm_search(cv: pd.DataFrame) -> pd.DataFrame:

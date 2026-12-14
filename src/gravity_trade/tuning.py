@@ -289,8 +289,8 @@ def tune_trees(
                 "learning_rate", *settings["learning_rate"], log=True
             ),
             "num_leaves": trial.suggest_int("num_leaves", *settings["num_leaves"]),
-            "min_child_samples": trial.suggest_int(
-                "min_child_samples", *settings["min_child_samples"]
+            "min_child_weight": trial.suggest_float(
+                "min_child_weight", *settings["min_child_weight"], log=True
             ),
         }
 

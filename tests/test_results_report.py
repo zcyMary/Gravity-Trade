@@ -66,12 +66,16 @@ def test_search_position(value: float, log: bool, expected: float) -> None:
 
 def test_lgbm_positions_include_tree_count() -> None:
     """Report the number of trees against the estimator cap."""
-    settings = {"learning_rate": [0.01, 0.1], "max_estimators": 1000}
+    settings = {
+        "learning_rate": [0.01, 0.1],
+        "min_child_weight": [0.1, 10.0],
+        "max_estimators": 1000,
+    }
     table = results_report.lgbm_positions(
-        {"learning_rate": 0.01, "n_estimators": 250}, settings
+        {"learning_rate": 0.01, "min_child_weight": 1.0, "n_estimators": 250}, settings
     )
     assert table.position.to_dict() == pytest.approx(
-        {"learning_rate": 0.0, "n_estimators": 0.25}
+        {"learning_rate": 0.0, "min_child_weight": 0.5, "n_estimators": 0.25}
     )
     assert table.loc["learning_rate", "scale"] == "log"
 
