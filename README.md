@@ -59,8 +59,27 @@ If your submission ZIP contains `reference_results/`, it includes saved evaluati
 | `results/metrics.csv`, `results/predicted_actual.png`, `results/pdp.png` | Held-out scores, predicted versus actual values, and partial dependence plots |
 | `results/glm.joblib`, `results/lgbm.joblib` | Fitted model pipelines |
 | `results/design.json`, `results/run_manifest.json` | Split and selected settings, source revision, configuration, prepared-data checksum, and timing |
+| `results/design_sensitivity.csv` | Optional design check: selected settings and holdout scores under each tuning design |
 | [`src/gravity_trade/`](src/gravity_trade/), [`tests/`](tests/) | Installable source package and automated tests |
 
 ## Optional checks and experiment tracking
 
-Run the automated tests with `pixi run --locked test`. To record a training run in the local MLflow store, run `pixi run --locked -e tracking train-tracked`.
+Run the automated tests with `pixi run --locked test`.
+
+The main run tunes on 40% of the training pairs with three folds. To check that this design does not drive the comparison, run:
+
+```sh
+pixi run --locked design-check
+```
+
+It repeats tuning, refitting and holdout scoring for the main design and for each alternative listed under `design_check` in [config.yaml](config.yaml): five folds, and tuning on all training pairs. It writes `results/design_sensitivity.csv` and does not change any other result. It took about 85 minutes in a verified run, so it is not part of `train`.
+
+| Design | GLM R² | LightGBM R² | LightGBM lead |
+| --- | ---: | ---: | ---: |
+| Main: 40% of training pairs, 3 folds | 0.7350 | 0.7868 | 0.052 |
+| 5 folds | 0.7350 | 0.7896 | 0.055 |
+| All training pairs, 3 folds | 0.7354 | 0.7929 | 0.057 |
+
+LightGBM leads in every design. Tuning on more pairs selects larger trees and improves LightGBM slightly, so the main result is, if anything, conservative. In the all-pairs design one fold stopped at 2,940 trees, close to the 3,000-tree cap.
+
+To record a training run in the local MLflow store, run `pixi run --locked -e tracking train-tracked`.
