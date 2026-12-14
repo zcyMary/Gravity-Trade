@@ -1,6 +1,9 @@
 """Check grouped calibration behavior at tied predictions."""
 
+from pathlib import Path
+
 import numpy as np
+import pandas as pd
 import pytest
 
 from gravity_trade.evaluation import calibration_table
@@ -95,3 +98,26 @@ def test_stopping_rules_replay_each_patience() -> None:
     assert by_patience.loc[35, "best_iteration"] == 61
     assert by_patience.loc[100, "best_iteration"] == 61
     assert by_patience.loc[100, "gap_to_curve_best"] == 0
+
+
+def test_calibration_and_ale_figures(tmp_path: Path) -> None:
+    """Check that the calibration and ALE figures are drawn from saved tables."""
+    from gravity_trade.plotting import plot_ale, plot_calibration
+
+    grid = np.linspace(0.0, 1.0, 5)
+    pd.concat(
+        pd.DataFrame({"bin": range(5), "actual": grid, "prediction": grid, "model": m})
+        for m in ("GLM", "LGBM")
+    ).to_csv(tmp_path / "calibration.csv")
+    pd.concat(
+        pd.DataFrame({"model": m, "log_dist": grid, "effect": -grid})
+        for m in ("GLM", "LGBM")
+    ).to_csv(tmp_path / "ale_distance.csv", index=False)
+    pd.concat(
+        pd.DataFrame({"model": "LGBM", "feature": f, "value": grid, "effect": grid})
+        for f in ("remoteness_o", "remoteness_d")
+    ).to_csv(tmp_path / "ale_remoteness.csv", index=False)
+    plot_calibration(tmp_path)
+    plot_ale(tmp_path)
+    assert (tmp_path / "calibration.png").stat().st_size > 0
+    assert (tmp_path / "ale.png").stat().st_size > 0
