@@ -18,6 +18,13 @@ from gravity_trade.plotting import plot_learning_curve
 from gravity_trade.preprocessing import LGBM_FEATURES
 from gravity_trade.tuning import prepare_tree_folds, tuning_sample
 
+# Patience values replayed on the recorded curve besides the configured one.
+PATIENCE_CHECKS = (5, 10, 20, 50, 100)
+# A stricter minimum improvement replayed alongside the configured one.
+STRICT_MIN_DELTA = 0.002
+# Test rows used to compare the project's PDP with DALEX.
+DALEX_ROWS = 2000
+
 
 def stopping_point(loss: np.ndarray, patience: int, minimum: float) -> tuple[int, int]:
     """Apply LightGBM's improvement rule to a recorded validation loss trajectory.
@@ -40,15 +47,11 @@ def stopping_point(loss: np.ndarray, patience: int, minimum: float) -> tuple[int
     return best_round, len(loss)
 
 
-# Patience values replayed on the recorded curve besides the configured one.
-PATIENCE_CHECKS = (5, 10, 20, 50, 100)
-
-
 def stopping_rules(loss: np.ndarray, patience: int, minimum: float) -> pd.DataFrame:
     """Replay early stopping on one loss trajectory under several rules.
 
     The configured patience is replayed with no minimum improvement, with
-    0.002 and with the configured minimum. Each value in PATIENCE_CHECKS is
+    STRICT_MIN_DELTA and with the configured minimum. Each value in PATIENCE_CHECKS is
     replayed with the configured minimum, so the table shows whether a longer
     patience would have chosen a different tree.
 
@@ -62,7 +65,7 @@ def stopping_rules(loss: np.ndarray, patience: int, minimum: float) -> pd.DataFr
         best tree, the lowest loss after the stop, and the gap to the lowest
         loss on the whole trajectory.
     """
-    rules = {(patience, delta) for delta in (0.0, 0.002, minimum)}
+    rules = {(patience, delta) for delta in (0.0, STRICT_MIN_DELTA, minimum)}
     rules |= {(rounds, minimum) for rounds in PATIENCE_CHECKS}
     rows = []
     for rounds, delta in sorted(rules):
@@ -163,7 +166,7 @@ def validate_dalex_pdp(
         )
         import dalex as dx
 
-    cohort = sample.iloc[:2000].reset_index(drop=True)
+    cohort = sample.iloc[:DALEX_ROWS].reset_index(drop=True)
     observed = cohort.drop(columns="log_trade")
     manual = dependence(observed, {"LGBM": model}, [feature]).sort_values("value")
     explainer = dx.Explainer(
