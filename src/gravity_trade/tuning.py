@@ -1,5 +1,6 @@
 """Select model settings using only grouped training observations."""
 
+import json
 from itertools import product
 from pathlib import Path
 from typing import Any
@@ -207,6 +208,37 @@ def tune(
         refit_rows=len(train),
     )
     return fitted, selection
+
+
+def trial_history(trials: pd.DataFrame) -> pd.DataFrame:
+    """Return one readable row per Optuna trial with the running best score.
+
+    Args:
+        trials: Optuna trial table with fold metadata, as saved to cv_lgbm.csv.
+
+    Returns:
+        Trials in the order they ran, with the number of folds scored, the
+        stopping iteration of each fold and the best complete score so far.
+    """
+    fold_mse = trials.user_attrs_fold_mse.map(json.loads)
+    complete = trials.state.eq("COMPLETE")
+    table = pd.DataFrame(
+        {
+            "trial": trials.number,
+            "state": trials.state,
+            "folds_scored": fold_mse.map(len),
+            "cv_mse": trials.value,
+            **{
+                column.removeprefix("params_"): trials[column]
+                for column in trials
+                if column.startswith("params_")
+            },
+            "fold_iterations": trials.user_attrs_fold_iterations.map(json.loads),
+            # Pruned trials score only some folds, so they never set the best.
+            "best_so_far": trials.value.where(complete).cummin().ffill(),
+        }
+    )
+    return table.sort_values("trial", ignore_index=True)
 
 
 def prepare_tree_folds(
