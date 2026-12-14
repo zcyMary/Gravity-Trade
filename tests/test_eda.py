@@ -1,6 +1,7 @@
 """Test pair-year matching and descriptive group contrasts."""
 
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -33,7 +34,7 @@ def test_gdp_coverage_loss_counts_missing_exporter() -> None:
     rows = []
     for year in (1995, 1996):
         for origin, dest in (("AAA", "BBB"), ("BBB", "AAA"), ("CCC", "AAA")):
-            row = dict.fromkeys(COLUMNS, 1.0)
+            row: dict[str, object] = dict.fromkeys(COLUMNS, 1.0)
             row.update(
                 year=year,
                 iso3_o=origin,
@@ -229,13 +230,13 @@ def test_show_displays_saved_figure(
             "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082"
         )
     )
-    shown = []
+    shown: list[Any] = []
     monkeypatch.setattr(IPython.display, "display", shown.append)
     show("figure.png", tmp_path)
     assert len(shown) == 1 and shown[0].filename == str(tmp_path / "figure.png")
 
 
-def test_concept_associations_cover_every_version(tmp_path) -> None:
+def test_concept_associations_cover_every_version(tmp_path: Path) -> None:
     """Compare every version of a concept and draw one panel per concept."""
     from gravity_trade import plotting
     from gravity_trade.eda import (
