@@ -330,11 +330,12 @@ def main() -> None:
     data = pd.read_parquet(PREPARED)
     train, test = split_pairs(data)
     fitted, chosen = fit_primary(train, RESULTS)
-    predictions = baselines(train, test) | {
-        name: model.predict(test) for name, model in fitted.items()
-    }
+    primary = {name: model.predict(test) for name, model in fitted.items()}
     linear, linear_choice = tune("GLM-linear", train, RESULTS / "cv_glm_linear.csv")
-    predictions["Linear GLM"] = linear.predict(test)
+    # Order rows from the simplest benchmark to the most flexible model.
+    predictions = (
+        baselines(train, test) | {"Linear GLM": linear.predict(test)} | primary
+    )
     metrics = [
         {
             "model": name,
