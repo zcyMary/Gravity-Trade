@@ -331,13 +331,27 @@ def plot_target_correlation(table: pd.DataFrame, out: Path) -> None:
             label=column.capitalize(),
         )
         ax.bar_label(bars, fmt="%.2f", padding=3, fontsize=8)
+        # Name each series inside its bar in the strongest (top) row.
+        top = float(shown[column].iloc[-1])
+        ax.text(
+            0.01 if top >= 0 else -0.01,
+            positions[-1] + offset,
+            column.capitalize(),
+            ha="left" if top >= 0 else "right",
+            va="center",
+            fontsize=8,
+            color="white",
+        )
     ax.set_yticks(positions, [label(name) for name in shown.index])
     ax.axvline(0, color="#667780", linewidth=0.8)
     ax.margins(x=0.15)
-    ax.legend(loc="lower right")
+    strongest = table.index[0]
     ax.set(
         xlabel="Correlation with log exports (training pairs)",
-        title="Correlation of numeric predictors with log exports",
+        title=(
+            "Strongest numeric correlate of log exports:\n"
+            f"{label(strongest)} (Spearman {table.spearman.iloc[0]:.2f})"
+        ),
     )
     fig.savefig(out / "target_correlation.png", dpi=180)
     plt.close(fig)
@@ -569,7 +583,20 @@ def measurement_densities(frame: pd.DataFrame, columns: list[str], out: Path) ->
             density = np.convolve(
                 counts / (len(observed) * (edges[1] - edges[0])), kernel, mode="same"
             )
-            ax.plot(centers, density, color=color, linestyle=style, label=legend)
+            ax.plot(centers, density, color=color, linestyle=style)
+            if ax is axes.flat[0]:
+                # Point from the empty left side to the left flank of each curve.
+                peak = int(np.argmax(density))
+                flank = int(np.argmin(np.abs(density[:peak] - density[peak] / 2)))
+                ax.annotate(
+                    legend,
+                    (centers[flank], density[flank]),
+                    xytext=(-5.6, density[peak] * (0.85 if style == "-" else 0.6)),
+                    color=color,
+                    fontsize=8,
+                    va="center",
+                    arrowprops={"arrowstyle": "-", "color": color, "linewidth": 0.7},
+                )
         ax.set(
             title=label(name),
             xlabel="Centered and scaled value",
@@ -580,8 +607,6 @@ def measurement_densities(frame: pd.DataFrame, columns: list[str], out: Path) ->
         ax.grid(axis="y", alpha=0.18)
     for ax in list(axes.flat)[len(columns) :]:
         ax.set_visible(False)
-    handles, legends = axes.flat[0].get_legend_handles_labels()
-    fig.legend(handles, legends, loc="outside upper center", ncol=2, frameon=False)
     path = out / "measurement_densities.png"
     fig.savefig(path, dpi=150)
     plt.close(fig)
@@ -745,7 +770,9 @@ def plot_pdp(grid: pd.DataFrame, out: Path, ice: pd.DataFrame | None = None) -> 
     """
     fig, axes = plt.subplots(2, 3, figsize=(10, 6.1), layout="constrained")
 
-    for ax, (feature, rows) in zip(axes.flat, grid.groupby("feature", sort=False)):
+    for ax, (feature, rows) in zip(
+        axes.flat, grid.groupby("feature", sort=False), strict=False
+    ):
         if ice is not None:
             for _, curve in ice.loc[ice.feature.eq(feature)].groupby("observation"):
                 ax.plot(
@@ -783,6 +810,7 @@ def plot_pdp(grid: pd.DataFrame, out: Path, ice: pd.DataFrame | None = None) -> 
             ax.tick_params(axis="x", labelrotation=25)
         ax.set(xlabel=label(feature), ylabel="Mean predicted log exports")
     axes.flat[-1].axis("off")
+    fig.suptitle("Mean predictions rise with both partners' GDP and fall with distance")
     fig.savefig(out / "pdp.png", dpi=180)
     plt.close(fig)
 
@@ -803,6 +831,12 @@ def plot_calibration(out: Path) -> None:
         calibration[["actual", "prediction"]].max().max(),
     )
     ax.plot(bounds, bounds, "--", color="#667780", linewidth=1)
+    gaps = {
+        model: float((bins.actual - bins.prediction).abs().mean())
+        for model, bins in calibration.groupby("model")
+    }
+    closer = min(gaps, key=lambda model: gaps[model])
+    other = max(gaps, key=lambda model: gaps[model])
     for color, model in zip(COLORS, ("GLM", "LGBM"), strict=True):
         bins = calibration.loc[calibration.model.eq(model)]
         ax.plot(bins.prediction, bins.actual, marker=".", color=color)
@@ -821,7 +855,10 @@ def plot_calibration(out: Path) -> None:
     ax.set(
         xlabel="Mean predicted log exports",
         ylabel="Mean observed log exports",
-        title="Calibration by prediction ventile",
+        title=(
+            f"{closer} tracks the diagonal more closely\n"
+            f"Mean gap per ventile: {gaps[closer]:.2f} vs {gaps[other]:.2f} log points"
+        ),
     )
     fig.savefig(out / "calibration.png", dpi=180)
     plt.close(fig)
@@ -885,6 +922,8 @@ def plot_lorenz(
     Returns:
         None.
     """
+    models = [name for name in curves if name != "Oracle"]
+    best = max(models, key=lambda name: gini[name])
     fig, ax = plt.subplots(figsize=(6, 5), layout="constrained")
     ax.plot([0, 1], [0, 1], "--", color="#76848c", linewidth=1)
     ax.annotate(
@@ -911,7 +950,7 @@ def plot_lorenz(
     ax.set(
         xlabel="Cumulative share of observations (lowest rank first)",
         ylabel="Cumulative share of observed trade",
-        title="Trade concentration by model ranking",
+        title=f"{best} ranks held-out trade best (normalized Gini {gini[best]:.3f})",
         xlim=(0, 1),
         ylim=(0, 1),
     )
@@ -1061,32 +1100,47 @@ def plot_search_history(trials: pd.DataFrame, out: Path) -> None:
         None.
     """
     fig, ax = plt.subplots(figsize=(8, 3.6), layout="constrained")
-    for state, marker, color in (
-        ("COMPLETE", "o", COLORS[0]),
-        ("PRUNED", "x", "#8a979d"),
+    for state, marker, color, text in (
+        ("COMPLETE", "o", COLORS[0], "complete"),
+        ("PRUNED", "x", "#8a979d", "pruned: mean of the folds reached"),
     ):
         shown = trials.loc[trials.state.eq(state)]
-        ax.scatter(
-            shown.trial,
-            shown.cv_mse,
-            marker=marker,
-            color=color,
-            label=f"{state.lower()} ({len(shown)})",
-        )
-    ax.step(
-        trials.trial,
-        trials.best_so_far,
-        where="post",
+        ax.scatter(shown.trial, shown.cv_mse, marker=marker, color=color)
+        if len(shown):
+            first = shown.iloc[0]
+            ax.annotate(
+                text,
+                (first.trial, first.cv_mse),
+                xytext=(7, 0),
+                textcoords="offset points",
+                va="center",
+                color=color,
+                fontsize=8,
+            )
+    ax.step(trials.trial, trials.best_so_far, where="post", color=COLORS[1])
+    last = trials.iloc[-1]
+    ax.annotate(
+        "best complete score so far",
+        (last.trial, last.best_so_far),
+        xytext=(0, -5),
+        textcoords="offset points",
+        ha="right",
+        va="top",
         color=COLORS[1],
-        label="best complete score so far",
+        fontsize=8,
     )
+    best = trials.loc[trials.state.eq("COMPLETE")].nsmallest(1, "cv_mse").iloc[0]
+    pruned = int(trials.state.eq("PRUNED").sum())
     ax.set(
         xlabel="Optuna trial",
         ylabel="Grouped CV log-trade MSE",
-        title="LightGBM search: pruned trials show the mean of the folds they reached",
+        title=(
+            f"LightGBM search: best CV MSE {best.cv_mse:.3f} at trial {int(best.trial)}"
+            f"; {pruned} of {len(trials)} trials pruned"
+        ),
     )
     ax.xaxis.set_major_locator(MaxNLocator(integer=True))
-    ax.legend(frameon=False, fontsize=8)
+    ax.margins(y=0.12)
     fig.savefig(out / "search_history.png", dpi=150)
     plt.close(fig)
 
@@ -1113,8 +1167,16 @@ def plot_year_errors(errors: pd.DataFrame, out: Path) -> None:
             color=color,
             fontsize=8,
         )
+    lgbm_wins = int(errors.LGBM_mse.lt(errors.GLM_mse).sum())
+    leader, wins = (
+        ("LightGBM", lgbm_wins)
+        if 2 * lgbm_wins >= len(errors)
+        else ("The GLM", len(errors) - lgbm_wins)
+    )
     ax.set(
-        xlabel="Year", ylabel="Holdout log-trade MSE", title="Test-pair errors by year"
+        xlabel="Year",
+        ylabel="Holdout log-trade MSE",
+        title=f"{leader} has the lower test-pair error in {wins} of {len(errors)} years",
     )
     ax.margins(x=0.09)
     fig.savefig(out / "year_errors.png", dpi=150)
