@@ -11,6 +11,8 @@ from matplotlib.colors import LogNorm
 from matplotlib.patches import Rectangle
 from matplotlib.ticker import MaxNLocator
 
+from gravity_trade.config import SEED
+
 matplotlib.use("Agg")
 COLORS = ["#156477", "#C45D38"]
 LABELS = {
@@ -32,7 +34,7 @@ LABELS = {
     "comlang_off": "Common official language",
     "contig": "Shared border",
     "col45": "Colonial relationship after 1945",
-    "comcol": "Common colonizer",
+    "comcol": "Common coloniser",
     "comlang_ethno": "Shared ethnolinguistic language",
     "sibling_ever": "Shared polity in the past",
     "sibling": "Same polity today",
@@ -184,8 +186,6 @@ def _scatter_panel(
     Returns:
         None.
     """
-    from gravity_trade.config import SEED
-
     observations = pd.concat([x, y], axis=1).dropna()
     shown = observations.sample(min(12000, len(observations)), random_state=SEED)
     lo, hi = observations.min().min(), observations.max().max()
@@ -945,7 +945,7 @@ def plot_shap(
         None.
     """
     order = np.argsort(np.abs(values).mean(axis=0))[-12:]
-    rng = np.random.default_rng(42)
+    rng = np.random.default_rng(SEED)
     fig, ax = plt.subplots(figsize=(8, 5), layout="constrained")
     scatter = None
     for y, feature in enumerate(order):
