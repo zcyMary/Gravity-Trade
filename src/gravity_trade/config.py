@@ -64,16 +64,6 @@ class LightGBMSettings(StrictSettings):
         return self
 
 
-class DesignSettings(StrictSettings):
-    """One alternative tuning design for the optional design check."""
-
-    name: Annotated[str, Field(min_length=1)]
-    folds: Annotated[int, Field(ge=2)] | None = None
-    tuning_fraction: Annotated[float, Field(gt=0, le=1)] | None = None
-    stopping_size: Fraction | None = None
-    trials: PositiveInt | None = None
-
-
 class ExperimentSettings(StrictSettings):
     """Schema for the entire versioned experiment configuration."""
 
@@ -87,8 +77,6 @@ class ExperimentSettings(StrictSettings):
     diagnostic_sample: PositiveInt
     glm: GLMSettings
     lgbm: LightGBMSettings
-    # Optional: only the design check reads it, so the main run works without it.
-    design_check: list[DesignSettings] = []
 
     @model_validator(mode="after")
     def validate_years(self) -> "ExperimentSettings":
