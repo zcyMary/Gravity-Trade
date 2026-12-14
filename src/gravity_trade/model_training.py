@@ -17,7 +17,7 @@ from sklearn.pipeline import Pipeline
 
 from gravity_trade.config import CONFIG, SEED
 from gravity_trade.evaluation import diagnostics, score
-from gravity_trade.model_checks import learning_curve, validate_dalex_pdp
+from gravity_trade.model_checks import DALEX_ROWS, learning_curve, validate_dalex_pdp
 from gravity_trade.models import pipeline
 from gravity_trade.paths import MODEL_RESULTS, PREPARED, ROOT
 from gravity_trade.preprocessing import (
@@ -386,7 +386,9 @@ def main() -> None:
     print(f"Alternative models: {perf_counter() - phase:.1f} seconds", flush=True)
     phase = perf_counter()
     learning_curve(train, chosen["LGBM"]["parameters"], MODEL_RESULTS)
-    sample = test.sample(min(2000, len(test)), random_state=SEED).reset_index(drop=True)
+    sample = test.sample(min(DALEX_ROWS, len(test)), random_state=SEED).reset_index(
+        drop=True
+    )
     tree = fitted["LGBM"]
     transformed = tree.named_steps["remoteness"].transform(sample)
     validate_dalex_pdp(tree[1:], transformed).to_csv(
