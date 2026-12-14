@@ -1,6 +1,7 @@
 """Check whether the tuning design drives the GLM and LightGBM comparison.
 
-The main run tunes on a sample of training pairs with a fixed number of folds.
+The main run tunes on a sample of training pairs with a fixed number of folds
+and a fixed LightGBM trial budget.
 This optional check repeats tuning, refitting and holdout scoring under the
 alternative designs listed in config.yaml and writes one comparison table.
 It never changes the main results, and it restores the configuration after
@@ -24,7 +25,12 @@ from gravity_trade.paths import PREPARED, RESULTS
 from gravity_trade.tuning import tune
 
 # Each design setting and the configuration section that holds it.
-SETTINGS = {"folds": (), "tuning_fraction": (), "stopping_size": ("lgbm",)}
+SETTINGS = {
+    "folds": (),
+    "tuning_fraction": (),
+    "stopping_size": ("lgbm",),
+    "trials": ("lgbm",),
+}
 
 
 def _section(path: tuple[str, ...]) -> dict[str, Any]:
@@ -49,7 +55,8 @@ def design_values() -> dict[str, Any]:
         None.
 
     Returns:
-        The number of folds, tuning fraction and early-stopping share.
+        The number of folds, tuning fraction, early-stopping share and
+        LightGBM trial budget.
     """
     return {name: _section(path)[name] for name, path in SETTINGS.items()}
 
