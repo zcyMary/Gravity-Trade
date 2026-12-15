@@ -27,16 +27,6 @@ CEPII archive ──prepare──▶ data/gravity.parquet ──train──▶ r
 | 4. Train and evaluate | `pixi run --locked train` | `data/gravity.parquet`, `config.yaml` | Fitted models, results and figures in `results/model_results/` |
 | 5. Log the run (optional) | `pixi run --locked -e tracking track` | `results/model_results/` | `results/model_results/mlflow.db` and `mlflow_artifacts/` |
 
-Inside `train`, the steps run in this order:
-
-1. Split the data by country pair: every year and both trade directions of a pair go to the same side. About 20% of pairs are held out for testing.
-2. Tune each model on 40% of the training pairs with three-fold cross-validation grouped by pair. The GLM uses a grid search and LightGBM an Optuna search with early stopping.
-3. Refit both models with the selected settings on all training rows.
-4. Score them on the held-out pairs, next to simple baselines (training mean, year means, a core gravity regression and a GLM without splines).
-5. Write diagnostics: a bootstrap interval for the difference between the models, errors by year and subgroup, calibration, feature importance, partial dependence and other model explanations.
-6. Run robustness checks: a feature ladder, a temporal check, monotone constraints, an additive LightGBM without interactions and a Poisson (PPML) model.
-7. Write `run_manifest.json` last. It records the code revision, settings, a checksum of the prepared data and the run time, so it only exists if the whole run finished.
-
 All settings, such as the seed, test share, number of folds, search ranges and number of trials, are in [config.yaml](config.yaml).
 
 ## 1. Set up the project
@@ -93,6 +83,16 @@ pixi run --locked train
 ```
 
 If JupyterLab is still running in your first terminal, open a second terminal in the project folder for this command. Training and evaluation took about 18 minutes in a verified run on an Apple Silicon Mac. The terminal prints the progress of each step.
+
+Inside `train`, the steps run in this order:
+
+1. Split the data by country pair: every year and both trade directions of a pair go to the same side. About 20% of pairs are held out for testing.
+2. Tune each model on 40% of the training pairs with three-fold cross-validation grouped by pair. The GLM uses a grid search and LightGBM an Optuna search with early stopping.
+3. Refit both models with the selected settings on all training rows.
+4. Score them on the held-out pairs, next to simple baselines (training mean, year means, a core gravity regression and a GLM without splines).
+5. Write diagnostics: a bootstrap interval for the difference between the models, errors by year and subgroup, calibration, feature importance, partial dependence and other model explanations.
+6. Run robustness checks: a feature ladder, a temporal check, monotone constraints, an additive LightGBM without interactions and a Poisson (PPML) model.
+7. Write `run_manifest.json` last. It records the code revision, settings, a checksum of the prepared data and the run time, so it only exists if the whole run finished.
 
 To try different settings, edit [config.yaml](config.yaml) and run `train` again. Run `prepare` again only if you change the data or the cleaning rules. Each run overwrites files of the same name in `results/model_results/`, so copy any results you want to keep first.
 
