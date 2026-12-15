@@ -57,6 +57,7 @@ To try different hyperparameters, edit [config.yaml](config.yaml) and rerun `tra
 | `results/model_results/cv_glm.csv`, `cv_lgbm.csv` | Cross-validation scores and candidate parameters |
 | `results/model_results/metrics.csv`, `predicted_actual.png`, `pdp.png` | Held-out scores, predicted versus actual values, and partial dependence plots |
 | `results/model_results/glm.joblib`, `lgbm.joblib` | Fitted model pipelines |
+| `results/model_results/additive.csv`, `interactions.csv` | LightGBM refitted with one feature per tree, and pairwise interaction strength (Friedman's H²) of the core gravity inputs |
 | `results/model_results/design.json`, `run_manifest.json` | Split and selected settings, source revision, configuration, prepared-data checksum, and timing |
 | [`src/gravity_trade/`](src/gravity_trade/), [`tests/`](tests/) | Installable source package and automated tests |
 
