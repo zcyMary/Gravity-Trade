@@ -59,7 +59,7 @@ pixi run --locked prepare
 pixi run --locked notebook
 ```
 
-Then open `notebooks/executed/eda_cleaning.ipynb` and choose **Run → Run All Cells**. This replaces the saved outputs with your own run.
+Then open `notebooks/executed/eda_cleaning.ipynb` and choose **Run → Run All Cells**. This replaces the saved outputs with your own run. When it finishes, stop JupyterLab by pressing `Ctrl+C` in its terminal, so the terminal is free for the next step.
 
 On first use, both routes download the pinned CEPII archive (about 207 MB) to `data/raw/` and verify its SHA-256 checksum. Later runs reuse the verified file. If the automatic download fails, download the [pinned CEPII archive](https://www.cepii.fr/DATA_DOWNLOAD/gravity/data/Gravity_csv_V202211.zip) yourself, save it as `data/raw/Gravity_csv_V202211.zip` without unzipping it, and run the step again.
 
@@ -73,7 +73,7 @@ Once `data/gravity.parquet` exists, run:
 pixi run --locked train
 ```
 
-If JupyterLab is still running in your first terminal, open a second terminal in the project folder for this command. Training and evaluation took about 18 minutes in a verified run on an Apple Silicon Mac. The terminal prints the progress of each step.
+Training and evaluation took about 18 minutes in a verified run on an Apple Silicon Mac. The terminal prints the progress of each step.
 
 Inside `train`, the steps run in this order:
 
