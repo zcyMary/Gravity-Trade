@@ -107,9 +107,24 @@ All outputs of `prepare` and `train` are in `results/model_results/`. A good rea
 | `results/model_results/cv_glm.csv`, `cv_lgbm.csv` | Cross-validation scores and candidate parameters |
 | `results/model_results/search_history.png` | The LightGBM search, trial by trial |
 | `results/model_results/metrics.csv`, `predicted_actual.png`, `pdp.png` | Held-out scores, predicted versus actual values, and partial dependence plots |
-| `results/model_results/glm.joblib`, `lgbm.joblib` | Fitted model pipelines, ready to load with `joblib.load()` and predict |
+| `results/model_results/glm.joblib`, `lgbm.joblib` | Fitted model pipelines; see below for how to predict with them |
 | `results/model_results/additive.csv`, `interactions.csv` | LightGBM refitted with one feature per tree, and pairwise interaction strength (Friedman's H²) of the core gravity inputs |
 | `results/model_results/design.json`, `run_manifest.json` | Split and selected settings; code revision, configuration, prepared-data checksum and timing |
+
+### Predict with a saved model
+
+The saved pipelines take rows with the same columns and types as `data/gravity.parquet`. Pass new rows through `prediction_inputs` first: it checks that every required column is present, has the right type, has no infinite values and no missing GDP, distance, year or country code, and it keeps only the columns the model reads, so the target and other non-feature columns cannot reach the model. Run this from the project folder with `pixi run --locked python`:
+
+```python
+import joblib
+import pandas as pd
+
+from gravity_trade.preprocessing import prediction_inputs
+
+rows = pd.read_parquet("data/gravity.parquet").head()
+model = joblib.load("results/model_results/lgbm.joblib")
+model.predict(prediction_inputs(rows, "LGBM"))  # log exports; use "GLM" for glm.joblib
+```
 
 ## Tests, reproducibility and code checks
 

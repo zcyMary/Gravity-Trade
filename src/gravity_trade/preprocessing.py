@@ -143,6 +143,54 @@ def validate_features(features: list[str], *, model_name: str | None = None) -> 
         raise ValueError(f"Unexpected or leaking predictors: {sorted(forbidden)}")
 
 
+def prediction_inputs(data: pd.DataFrame, model_name: str) -> pd.DataFrame:
+    """Check new rows for a saved pipeline and keep only the columns it reads.
+
+    LightGBM reads the country codes to rebuild remoteness, which it then uses
+    in place of the country effects. Every other column, such as the target or
+    raw trade values, is dropped. Missing optional indicators may stay missing:
+    the pipelines impute them.
+
+    Args:
+        data: Rows to predict, with the prepared column names and types.
+        model_name: Saved pipeline to predict with: GLM or LGBM.
+
+    Returns:
+        The required columns of data, in a fixed order.
+    """
+    inputs = {"GLM": GLM_FEATURES, "LGBM": [*FEATURES, *COUNTRY_EFFECTS]}
+    if model_name not in inputs:
+        raise ValueError(f"Unknown saved model: {model_name}. Use GLM or LGBM.")
+    required = inputs[model_name]
+    missing = [name for name in required if name not in data]
+    if missing:
+        raise ValueError(f"{model_name} prediction needs columns: {missing}")
+    rows = data[required]
+    text = [name for name in required if name in CATEGORICAL]
+    numbers = [name for name in required if name not in CATEGORICAL]
+    wrong = [
+        name
+        for name in text
+        if not (
+            pd.api.types.is_string_dtype(rows[name])
+            or isinstance(rows[name].dtype, pd.CategoricalDtype)
+        )
+    ] + [name for name in numbers if not pd.api.types.is_numeric_dtype(rows[name])]
+    if not pd.api.types.is_integer_dtype(rows.year):
+        wrong.append("year")
+    if wrong:
+        raise ValueError(f"Columns with the wrong type: {sorted(set(wrong))}")
+    infinite = [name for name in numbers if np.isinf(rows[name]).any()]
+    if infinite:
+        raise ValueError(f"Columns with infinite values: {infinite}")
+    empty = [
+        name for name in [*CORE, "year", *COUNTRY_EFFECTS] if rows[name].isna().any()
+    ]
+    if empty:
+        raise ValueError(f"Columns that must not be missing: {empty}")
+    return rows
+
+
 def feature_dictionary(data: pd.DataFrame) -> pd.DataFrame:
     """Describe prepared variables and train-fitted inputs in a data dictionary.
 

@@ -15,6 +15,7 @@ from gravity_trade.preprocessing import (
     GLM_FEATURES,
     LGBM_FEATURES,
     clean,
+    prediction_inputs,
     validate_prepared,
 )
 
@@ -47,16 +48,20 @@ def test_cleaned_parquet_can_train_and_score_both_models(tmp_path: Path) -> None
     assert set(train.pair_id).isdisjoint(test.pair_id)
     assert len(train) + len(test) == len(data)
 
-    models = (
-        pipeline("GLM", GLM_FEATURES, alpha=0.001, l1_ratio=0.7),
-        pipeline("LGBM", LGBM_FEATURES, n_estimators=5, min_child_samples=5),
-    )
-    for index, model in enumerate(models):
+    models = {
+        "GLM": pipeline("GLM", GLM_FEATURES, alpha=0.001, l1_ratio=0.7),
+        "LGBM": pipeline("LGBM", LGBM_FEATURES, n_estimators=5, min_child_samples=5),
+    }
+    for index, (name, model) in enumerate(models.items()):
         model.fit(train, train.log_trade)
         prediction = model.predict(test)
         saved = tmp_path / f"model_{index}.joblib"
         joblib.dump(model, saved, compress=3)
-        np.testing.assert_array_equal(joblib.load(saved).predict(test), prediction)
+        loaded = joblib.load(saved)
+        np.testing.assert_array_equal(loaded.predict(test), prediction)
+        np.testing.assert_array_equal(
+            loaded.predict(prediction_inputs(test, name)), prediction
+        )
         assert prediction.shape == (len(test),)
         assert np.isfinite(prediction).all()
         metrics = score(

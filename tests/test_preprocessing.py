@@ -1,12 +1,21 @@
 """Test the cleaning contract on a two-country panel."""
 
 import math
+from collections.abc import Callable
 
+import numpy as np
 import pandas as pd
 import pytest
 
 from gravity_trade.data import COLUMNS
-from gravity_trade.preprocessing import FEATURES, clean
+from gravity_trade.preprocessing import (
+    COUNTRY_EFFECTS,
+    FEATURES,
+    GLM_FEATURES,
+    LEGAL_ORIGINS,
+    clean,
+    prediction_inputs,
+)
 
 
 def test_exact_lags_and_symmetric_group() -> None:
@@ -71,3 +80,57 @@ def test_prepared_data_respects_validation_contract() -> None:
         validate_prepared(data.assign(log_trade=data.log_trade + 1))
     with pytest.raises(ValueError, match="duplicate directed country-pair years"):
         validate_prepared(pd.concat([data, data.iloc[[0]]], ignore_index=True))
+
+
+def prediction_rows() -> pd.DataFrame:
+    """Return two valid prediction rows plus the target and a raw trade value."""
+    rows = pd.DataFrame({name: [1.0, 2.0] for name in FEATURES})
+    rows[LEGAL_ORIGINS] = "fr"
+    return rows.assign(
+        year=[2019, 2020],
+        iso3_o=["AAA", "BBB"],
+        iso3_d=["BBB", "AAA"],
+        log_trade=[3.0, 4.0],
+        tradeflow_baci=[20.0, 55.0],
+    )
+
+
+@pytest.mark.parametrize(
+    ("model_name", "expected"),
+    [("GLM", GLM_FEATURES), ("LGBM", [*FEATURES, *COUNTRY_EFFECTS])],
+)
+def test_prediction_inputs_keep_only_model_columns(
+    model_name: str, expected: list[str]
+) -> None:
+    """Return the columns each saved model reads and drop the target columns."""
+    inputs = prediction_inputs(prediction_rows(), model_name)
+    assert inputs.columns.tolist() == expected
+    assert len(inputs) == 2
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda rows: rows.drop(columns="log_dist"), "needs columns"),
+        (lambda rows: rows.assign(iso3_o=[1, 2]), "wrong type"),
+        (lambda rows: rows.assign(log_gdp_o_lag=["1", "2"]), "wrong type"),
+        (lambda rows: rows.assign(year=[2019.0, 2020.0]), "wrong type"),
+        (lambda rows: rows.assign(log_dist=[1.0, np.inf]), "infinite"),
+        (lambda rows: rows.assign(log_gdp_d_lag=[1.0, np.nan]), "must not be missing"),
+    ],
+)
+@pytest.mark.parametrize("model_name", ["GLM", "LGBM"])
+def test_prediction_inputs_reject_invalid_rows(
+    change: Callable[[pd.DataFrame], pd.DataFrame], message: str, model_name: str
+) -> None:
+    """Name the problem columns instead of letting the pipeline fail later."""
+    with pytest.raises(ValueError, match=message):
+        prediction_inputs(change(prediction_rows()), model_name)
+
+
+def test_prediction_inputs_allow_imputed_gaps_and_reject_unknown_models() -> None:
+    """Keep gaps the pipelines impute, and accept only the two saved models."""
+    rows = prediction_rows().assign(diplo_disagreement=[np.nan, 1.0])
+    assert prediction_inputs(rows, "LGBM").diplo_disagreement.isna().sum() == 1
+    with pytest.raises(ValueError, match="Unknown saved model"):
+        prediction_inputs(rows, "PPML")
