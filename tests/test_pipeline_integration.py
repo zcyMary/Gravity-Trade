@@ -3,6 +3,7 @@
 from itertools import permutations
 from pathlib import Path
 
+import joblib
 import numpy as np
 import pandas as pd
 
@@ -19,7 +20,7 @@ from gravity_trade.preprocessing import (
 
 
 def test_cleaned_parquet_can_train_and_score_both_models(tmp_path: Path) -> None:
-    """Carry a directed panel through Parquet, group splitting, and evaluation."""
+    """Carry a directed panel through Parquet, splitting, persistence and scoring."""
     rows = []
     for year in range(1995, 2002):
         for origin, destination in permutations(range(8), 2):
@@ -50,9 +51,12 @@ def test_cleaned_parquet_can_train_and_score_both_models(tmp_path: Path) -> None
         pipeline("GLM", GLM_FEATURES, alpha=0.001, l1_ratio=0.7),
         pipeline("LGBM", LGBM_FEATURES, n_estimators=5, min_child_samples=5),
     )
-    for model in models:
+    for index, model in enumerate(models):
         model.fit(train, train.log_trade)
         prediction = model.predict(test)
+        saved = tmp_path / f"model_{index}.joblib"
+        joblib.dump(model, saved, compress=3)
+        np.testing.assert_array_equal(joblib.load(saved).predict(test), prediction)
         assert prediction.shape == (len(test),)
         assert np.isfinite(prediction).all()
         metrics = score(
