@@ -1,74 +1,135 @@
 # Gravity Trade
 
-Predict bilateral export values from CEPII Gravity data. The project compares a Gaussian spline GLM with country effects and LightGBM on held-out country pairs.
+This project predicts how much one country exports to another in a given year. One observation is an exporter, an importer and a year between 1996 and 2020. The target is the natural log of positive recorded exports (BACI, thousand US dollars). The predictors come from the CEPII Gravity database (release V202211): lagged GDP and population, distance, shared borders, language and colonial history, trade agreements, and similar variables.
+
+Two models are compared:
+
+- a Gaussian GLM with spline terms and exporter and importer effects;
+- LightGBM, a gradient-boosted tree model.
+
+Both are evaluated on country pairs that never appear in training, so the scores measure how well the models predict trade for new combinations of countries.
+
+## How the project fits together
+
+The project runs in two commands. `prepare` turns the raw CEPII archive into a clean modelling table, and `train` tunes, fits and evaluates both models on that table.
+
+```text
+CEPII archive ──prepare──▶ data/gravity.parquet ──train──▶ results/model_results/
+(data/raw/)        │                                        models, tables and figures
+                   └── same cleaning as the EDA notebook, which also writes results/eda/
+```
+
+| Step | Command | Reads | Writes |
+| --- | --- | --- | --- |
+| 1. Install | `pixi install --locked` | `pixi.toml`, `pixi.lock` | The project environment in `.pixi/` |
+| 2. Check the code (optional) | `pixi run --locked test` | `tests/` | A pass or fail report in the terminal; no data needed |
+| 3. Prepare the data | `pixi run --locked prepare`, or run the EDA notebook | `data/raw/Gravity_csv_V202211.zip` (downloaded on first use, about 207 MB) | `data/gravity.parquet`; `results/model_results/cleaning.csv` and `features.csv`. The notebook also writes `results/eda/` |
+| 4. Train and evaluate | `pixi run --locked train` | `data/gravity.parquet`, `config.yaml` | Fitted models, results and figures in `results/model_results/` |
+| 5. Log the run (optional) | `pixi run --locked -e tracking track` | `results/model_results/` | `results/model_results/mlflow.db` and `mlflow_artifacts/` |
+
+Inside `train`, the steps run in this order:
+
+1. Split the data by country pair: every year and both trade directions of a pair go to the same side. About 20% of pairs are held out for testing.
+2. Tune each model on 40% of the training pairs with three-fold cross-validation grouped by pair. The GLM uses a grid search and LightGBM an Optuna search with early stopping.
+3. Refit both models with the selected settings on all training rows.
+4. Score them on the held-out pairs, next to simple baselines (training mean, year means, a core gravity regression and a GLM without splines).
+5. Write diagnostics: a bootstrap interval for the difference between the models, errors by year and subgroup, calibration, feature importance, partial dependence and other model explanations.
+6. Run robustness checks: a feature ladder, a temporal check, monotone constraints, an additive LightGBM without interactions and a Poisson (PPML) model.
+7. Write `run_manifest.json` last. It records the code revision, settings, a checksum of the prepared data and the run time, so it only exists if the whole run finished.
+
+All settings, such as the seed, test share, number of folds, search ranges and number of trials, are in [config.yaml](config.yaml).
 
 ## 1. Set up the project
 
-1. Extract the project ZIP. Open the folder containing `pixi.toml`, `pixi.lock`, and this README.
+1. Extract the project ZIP.
 2. Install [Pixi](https://pixi.sh/latest/installation/) if you do not already have it.
-3. Open a terminal in the project folder. In VS Code, open that folder and choose **Terminal → New Terminal**.
-4. Install the project's locked environment.
+3. Open a terminal and move into the project folder, the one containing `pixi.toml` and this README. For example:
+
+   ```sh
+   cd ~/Downloads/Gravity-Trade
+   ```
+
+   In VS Code, you can instead open the project folder and press `` Ctrl+` `` to open a terminal that already starts there.
+4. Install the project's locked environment. Every later command is run from this folder.
 
    ```sh
    pixi install --locked
    ```
 
-## 2. Explore and prepare the data
+5. Optionally, check that everything works by running the automated tests. They use small generated examples and take a few seconds.
 
-[Open the EDA notebook](notebooks/executed/eda_cleaning.ipynb) to read the saved tables, figures, and explanations. It is stored with its outputs. To reproduce the exploration and cleaning, start JupyterLab from the project folder.
+   ```sh
+   pixi run --locked test
+   ```
 
-```sh
-pixi run --locked notebook
-```
+## 2. Prepare the data
 
-In JupyterLab, open [notebooks/executed/eda_cleaning.ipynb](notebooks/executed/eda_cleaning.ipynb) and choose **Run → Run All Cells**. Running it replaces the saved outputs with your own. The notebook explores the raw dataset, explains feature selection and cleaning, and saves the prepared sample at the end.
+There are two routes to the same prepared data. Use either one.
 
-For a command-line route to the same prepared sample, use:
+**Command line.** Run:
 
 ```sh
 pixi run --locked prepare
 ```
 
-Both routes download the pinned CEPII archive on first use, verify its SHA-256 checksum, and write `data/gravity.parquet`. If the automatic download is unavailable, download the [pinned CEPII archive](https://www.cepii.fr/DATA_DOWNLOAD/gravity/data/Gravity_csv_V202211.zip), place it in `data/raw/` as `Gravity_csv_V202211.zip`, and rerun the preparation step. Leave the archive zipped.
+**EDA notebook.** The notebook explains the raw data, the feature selection and every cleaning step, and ends by saving the prepared data. It is stored with its outputs, so you can [read it](notebooks/executed/eda_cleaning.ipynb) without running anything. To run it yourself, start JupyterLab:
+
+```sh
+pixi run --locked notebook
+```
+
+Then open `notebooks/executed/eda_cleaning.ipynb` and choose **Run → Run All Cells**. This replaces the saved outputs with your own run.
+
+On first use, both routes download the pinned CEPII archive (about 207 MB) to `data/raw/` and verify its SHA-256 checksum. Later runs reuse the verified file. If the automatic download fails, download the [pinned CEPII archive](https://www.cepii.fr/DATA_DOWNLOAD/gravity/data/Gravity_csv_V202211.zip) yourself, save it as `data/raw/Gravity_csv_V202211.zip` without unzipping it, and run the step again.
+
+Both routes write the same files: `data/gravity.parquet`, plus `cleaning.csv` (rows left after each cleaning step) and `features.csv` (the feature dictionary) in `results/model_results/`.
 
 ## 3. Train and evaluate the models
 
-After `data/gravity.parquet` has been created, run this command from the project folder. If JupyterLab is still running, open a second terminal in the same folder.
+Once `data/gravity.parquet` exists, run:
 
 ```sh
 pixi run --locked train
 ```
 
-The command splits the data by country pair, tunes both pipelines with grouped cross-validation on training pairs, refits the selected models on the full training set, and evaluates them on held-out country pairs. It writes fitted models, results, and diagnostic figures to `results/model_results/`. Training and evaluation took about 17 minutes in a verified run on an Apple Silicon Mac. First-time installation, downloading, and data preparation take additional time.
+If JupyterLab is still running in your first terminal, open a second terminal in the project folder for this command. Training and evaluation took about 18 minutes in a verified run on an Apple Silicon Mac. The terminal prints the progress of each step.
 
-To try different hyperparameters, edit [config.yaml](config.yaml) and rerun `train`. Rerun preparation when changing the data or cleaning rules. Save a copy of any results you want to compare before starting another run, since training replaces files of the same name in `results/model_results/`.
+To try different settings, edit [config.yaml](config.yaml) and run `train` again. Run `prepare` again only if you change the data or the cleaning rules. Each run overwrites files of the same name in `results/model_results/`, so copy any results you want to keep first.
 
 ## 4. Read the results
 
-`train` writes every result to `results/model_results/`. Start with `results/model_results/metrics.csv` for the held-out comparison of GLM, LightGBM, and the baselines. Higher R² and lower MSE indicate better performance on the log-export target. The CV files record how parameters were selected using training data. Open `predicted_actual.png` for a visual comparison and `pdp.png` to see how predictions vary with the most important features. `search_history.png` shows the LightGBM search trial by trial, and `year_errors.png` compares both models' holdout errors by year.
+All outputs of `prepare` and `train` are in `results/model_results/`. A good reading order:
+
+1. `metrics.csv`: held-out scores of GLM, LightGBM and the baselines. Higher R² and lower MSE are better; the target is log exports.
+2. `predicted_actual.png`: predicted against actual values for both models.
+3. `pdp.png`: how predictions change with the five most important features.
+4. `year_errors.png`: held-out error of both models by year.
+5. `design.json` and the `cv_*.csv` files: how the settings were chosen, using training data only.
 
 | Path | What it contains |
 | --- | --- |
 | `data/raw/Gravity_csv_V202211.zip` | Verified source archive |
 | `data/gravity.parquet` | Cleaned modelling data |
 | `results/eda/` | Figures and tables generated by the EDA notebook |
-| `results/model_results/` | Everything else: files written by `prepare` and `train` |
-| `results/model_results/cleaning.csv`, `features.csv` | Row counts after cleaning and the feature dictionary |
+| `results/model_results/` | Everything written by `prepare` and `train` |
+| `results/model_results/cleaning.csv`, `features.csv` | Row counts after each cleaning step and the feature dictionary |
 | `results/model_results/cv_glm.csv`, `cv_lgbm.csv` | Cross-validation scores and candidate parameters |
+| `results/model_results/search_history.png` | The LightGBM search, trial by trial |
 | `results/model_results/metrics.csv`, `predicted_actual.png`, `pdp.png` | Held-out scores, predicted versus actual values, and partial dependence plots |
-| `results/model_results/glm.joblib`, `lgbm.joblib` | Fitted model pipelines |
+| `results/model_results/glm.joblib`, `lgbm.joblib` | Fitted model pipelines, ready to load with `joblib.load()` and predict |
 | `results/model_results/additive.csv`, `interactions.csv` | LightGBM refitted with one feature per tree, and pairwise interaction strength (Friedman's H²) of the core gravity inputs |
-| `results/model_results/design.json`, `run_manifest.json` | Split and selected settings, source revision, configuration, prepared-data checksum, and timing |
-| [`src/gravity_trade/`](src/gravity_trade/), [`tests/`](tests/) | Installable source package and automated tests |
+| `results/model_results/design.json`, `run_manifest.json` | Split and selected settings; code revision, configuration, prepared-data checksum and timing |
 
-## Tests, fixed settings and experiment tracking
+## Reproducibility and code checks
 
-Run the automated tests with `pixi run --locked test`.
+The random seed is fixed at 42 in `config.yaml`. It controls the country-pair split, the tuning sample, the cross-validation folds, the Optuna search and LightGBM, which also runs in deterministic mode. Rerunning `train` on the same machine therefore reproduces the same results.
 
-The pre-commit commands require a Git checkout. Use a clone of the repository or an extracted project folder that contains its `.git` directory. GitHub's **Download ZIP** provides the source files without Git metadata. From that ZIP, you can still prepare the data, train the models and run the tests above.
+The code checks need a Git checkout: a clone of the repository, or an extracted folder that contains its `.git` directory. GitHub's **Download ZIP** leaves out the Git metadata, but you can still prepare the data, train the models and run the tests. In a Git checkout, run all checks with:
 
-In a Git checkout, run the code checks with `pixi run --locked pre-commit run --all-files`. To run them before every commit, install the Git hook once with `pixi run --locked pre-commit install`.
+```sh
+pixi run --locked pre-commit run --all-files
+```
 
-Settings outside the tuned ranges are fixed rather than searched. LightGBM uses its default 255 histogram bins: an earlier version used 63, but refitting the selected model with 255 bins gave a slightly higher holdout R² (0.7886 against 0.7868) at the same fitting time, so the coarser setting had no justification. Optuna searches the minimum Hessian sum per leaf (`min_child_weight`) from 30 to 400 on a log scale. LightGBM uses its default minimum row count per leaf (`min_child_samples=20`). Under unweighted squared loss, each training row contributes one unit of Hessian, so the Hessian threshold supplies the effective minimum leaf size. Other LightGBM options keep their defaults: no L2 penalty on leaf values, no row or column subsampling and no depth limit, because the number of leaves, the minimum leaf size and early stopping already control complexity. The seed (42), thread count and deterministic mode only make runs reproducible. The GLM uses cubic splines with knots at quantiles of each input and a convergence tolerance of 0.001.
+To run them automatically before every commit, install the Git hook once with `pixi run --locked pre-commit install`.
 
-To record a training run in the local MLflow store, run `pixi run --locked -e tracking train-tracked`.
+To record runs with MLflow, use the `tracking` environment. `pixi run --locked -e tracking track` logs the results already in `results/model_results/`, and `pixi run --locked -e tracking train-tracked` runs `train` first and then logs the new results.
