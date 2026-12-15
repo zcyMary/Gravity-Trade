@@ -136,12 +136,12 @@ pixi run --locked test
 
 The random seed is fixed at 42 in `config.yaml`. It controls the country-pair split, the tuning sample, the cross-validation folds, the Optuna search and LightGBM, which also runs in deterministic mode. Rerunning `train` on the same machine therefore reproduces the same results.
 
-The code checks need a Git checkout: a clone of the repository, or an extracted folder that contains its `.git` directory. GitHub's **Download ZIP** leaves out the Git metadata, but you can still prepare the data, train the models and run the tests. In a Git checkout, run all checks with:
+The code checks look at the code itself: formatting, linting, type hints, notebook outputs and configuration files. They need no data and can be run at any time after installing the environment. They need a Git checkout: a clone of the repository, or an extracted folder that contains its `.git` directory. GitHub's **Download ZIP** leaves out the Git metadata, but you can still prepare the data, train the models and run the tests. In a Git checkout, run all checks with:
 
 ```sh
 pixi run --locked pre-commit run --all-files
 ```
 
-To run them automatically before every commit, install the Git hook once with `pixi run --locked pre-commit install`.
+During development, the same checks ran automatically before every commit through a Git hook, installed with `pixi run --locked pre-commit install`.
 
 To record runs with MLflow, use the `tracking` environment. `pixi run --locked -e tracking track` logs the results already in `results/model_results/`, and `pixi run --locked -e tracking train-tracked` runs `train` first and then logs the new results.
