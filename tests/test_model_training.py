@@ -2,6 +2,7 @@
 
 import ast
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import optuna
@@ -12,7 +13,7 @@ from sklearn.model_selection import GridSearchCV, GroupKFold
 
 from gravity_trade.config import CONFIG
 from gravity_trade.evaluation import score
-from gravity_trade.model_training import split_pairs
+from gravity_trade.model_training import additive_pipeline, split_pairs
 from gravity_trade.models import pipeline
 from gravity_trade.preprocessing import CORE, validate_features
 from gravity_trade.tuning import boundary_extension, estimator_grid, trial_history
@@ -313,3 +314,21 @@ def test_trial_history_carries_best_score_over_pruned_trials() -> None:
     assert table.best_so_far.to_list() == [4.3, 4.3, 4.2, 4.2]
     assert table.folds_scored.to_list() == [2, 1, 2, 2]
     assert table.fold_iterations.iloc[0] == [10, 12]
+
+
+def test_additive_trees_split_on_one_feature() -> None:
+    """Restrict every additive tree to one input, unlike the free model."""
+    rng = np.random.default_rng(0)
+    data = pd.DataFrame(rng.normal(size=(400, 3)), columns=CORE)
+    data["log_trade"] = data[CORE[0]] * data[CORE[1]] + data[CORE[2]]
+    params: dict[str, Any] = {"n_estimators": 20, "min_child_samples": 5}
+    used = {}
+    for label, model in (
+        ("free", pipeline("LGBM", CORE, **params)),
+        ("additive", additive_pipeline(params, data, CORE)),
+    ):
+        model.fit(data, data.log_trade)
+        trees = model[-1].booster_.trees_to_dataframe().dropna(subset="split_feature")
+        used[label] = trees.groupby("tree_index").split_feature.nunique()
+    assert used["additive"].max() == 1
+    assert used["free"].max() > 1
