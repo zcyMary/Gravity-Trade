@@ -12,12 +12,18 @@ from typing import Any
 import joblib
 import numpy as np
 import pandas as pd
+from sklearn.base import clone
 from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
 
 from gravity_trade.config import CONFIG, SEED
 from gravity_trade.evaluation import diagnostics, score
-from gravity_trade.model_checks import DALEX_ROWS, learning_curve, validate_dalex_pdp
+from gravity_trade.model_checks import (
+    DALEX_ROWS,
+    interaction_strength,
+    learning_curve,
+    validate_dalex_pdp,
+)
 from gravity_trade.models import pipeline
 from gravity_trade.paths import MODEL_RESULTS, PREPARED, ROOT
 from gravity_trade.plotting import plot_search_history
@@ -283,6 +289,67 @@ def alternative_models(
     ).to_csv(out / "ppml.csv", index=False)
 
 
+def additive_pipeline(
+    params: dict[str, Any], data: pd.DataFrame, features: list[str] = LGBM_FEATURES
+) -> Pipeline:
+    """Build a LightGBM pipeline whose trees each split on a single input.
+
+    LightGBM's interaction constraints refer to transformed columns, whose
+    number depends on the categories seen in the data, so the preprocessing
+    is fitted once to count them.
+
+    Args:
+        params: Hyperparameters for the final estimator.
+        data: Observations the pipeline will be fitted on.
+        features: Predictors to include, in order.
+
+    Returns:
+        An unfitted pipeline with one interaction group per transformed column.
+    """
+    model = pipeline("LGBM", features, **params)
+    columns = clone(model[:-1]).fit_transform(data, data.log_trade).shape[1]
+    return model.set_params(
+        estimator__interaction_constraints=[[column] for column in range(columns)]
+    )
+
+
+def additive_trees(
+    train: pd.DataFrame, test: pd.DataFrame, params: dict[str, Any], out: Path
+) -> None:
+    """Save the held-out score of the selected LightGBM without interactions.
+
+    The additive refit keeps every selected setting and the full training set.
+    It is scored at the selected tree count and at the tuning cap, because
+    single-feature trees may need more rounds to reach their best fit.
+
+    Args:
+        train: Prepared observations assigned to training.
+        test: Prepared observations assigned to the evaluation partition.
+        params: Selected hyperparameters for the final estimator.
+        out: Destination directory for generated tables or figures.
+
+    Returns:
+        None.
+    """
+    cap = int(CONFIG["lgbm"]["max_estimators"])
+    model = additive_pipeline({**params, "n_estimators": cap}, train)
+    model.fit(train, train.log_trade)
+    transformed = model[:-1].transform(test)
+    rows = []
+    for trees in (int(params["n_estimators"]), cap):
+        prediction = model[-1].predict(transformed, num_iteration=trees)
+        rows.append(
+            {
+                "model": "Additive LightGBM",
+                "trees": trees,
+                "train_rows": len(train),
+                "train_pairs": int(train.pair_id.nunique()),
+                **score(test.log_trade, prediction),
+            }
+        )
+    pd.DataFrame(rows).to_csv(out / "additive.csv", index=False)
+
+
 def source_revision(root: Path) -> tuple[str | None, bool | None]:
     """Read Git provenance or the revision embedded in an exported source package.
 
@@ -388,6 +455,9 @@ def main() -> None:
     alternative_models(train, test, chosen["LGBM"]["parameters"], MODEL_RESULTS)
     print(f"Alternative models: {perf_counter() - phase:.1f} seconds", flush=True)
     phase = perf_counter()
+    additive_trees(train, test, chosen["LGBM"]["parameters"], MODEL_RESULTS)
+    print(f"Additive LightGBM: {perf_counter() - phase:.1f} seconds", flush=True)
+    phase = perf_counter()
     learning_curve(train, chosen["LGBM"]["parameters"], MODEL_RESULTS)
     sample = test.sample(min(DALEX_ROWS, len(test)), random_state=SEED).reset_index(
         drop=True
@@ -397,8 +467,12 @@ def main() -> None:
     validate_dalex_pdp(tree[1:], transformed).to_csv(
         MODEL_RESULTS / "dalex_pdp.csv", index=False
     )
+    interaction_strength(
+        {name: fitted[name][1:] for name in MODELS}, transformed
+    ).to_csv(MODEL_RESULTS / "interactions.csv", index=False)
     print(
-        f"Learning curve and DALEX check: {perf_counter() - phase:.1f} seconds",
+        f"Learning curve, DALEX and interaction checks: "
+        f"{perf_counter() - phase:.1f} seconds",
         flush=True,
     )
     elapsed = perf_counter() - started

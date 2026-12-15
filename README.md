@@ -57,6 +57,7 @@ To try different hyperparameters, edit [config.yaml](config.yaml) and rerun `tra
 | `results/model_results/cv_glm.csv`, `cv_lgbm.csv` | Cross-validation scores and candidate parameters |
 | `results/model_results/metrics.csv`, `predicted_actual.png`, `pdp.png` | Held-out scores, predicted versus actual values, and partial dependence plots |
 | `results/model_results/glm.joblib`, `lgbm.joblib` | Fitted model pipelines |
+| `results/model_results/additive.csv`, `interactions.csv` | LightGBM refitted with one feature per tree, and pairwise interaction strength (Friedman's H²) of the core gravity inputs |
 | `results/model_results/design.json`, `run_manifest.json` | Split and selected settings, source revision, configuration, prepared-data checksum, and timing |
 | [`src/gravity_trade/`](src/gravity_trade/), [`tests/`](tests/) | Installable source package and automated tests |
 
@@ -64,7 +65,9 @@ To try different hyperparameters, edit [config.yaml](config.yaml) and rerun `tra
 
 Run the automated tests with `pixi run --locked test`.
 
-Run the code checks (formatting, linting, type checking and file hygiene) with `pixi run --locked pre-commit run --all-files`. To run them before every commit, install the Git hook once with `pixi run --locked pre-commit install`.
+The pre-commit commands require a Git checkout. Use a clone of the repository or an extracted project folder that contains its `.git` directory. GitHub's **Download ZIP** provides the source files without Git metadata. From that ZIP, you can still prepare the data, train the models and run the tests above.
+
+In a Git checkout, run the code checks with `pixi run --locked pre-commit run --all-files`. To run them before every commit, install the Git hook once with `pixi run --locked pre-commit install`.
 
 Settings outside the tuned ranges are fixed rather than searched. LightGBM uses its default 255 histogram bins: an earlier version used 63, but refitting the selected model with 255 bins gave a slightly higher holdout R² (0.7886 against 0.7868) at the same fitting time, so the coarser setting had no justification. Optuna searches the minimum Hessian sum per leaf (`min_child_weight`) from 30 to 400 on a log scale. LightGBM uses its default minimum row count per leaf (`min_child_samples=20`). Under unweighted squared loss, each training row contributes one unit of Hessian, so the Hessian threshold supplies the effective minimum leaf size. Other LightGBM options keep their defaults: no L2 penalty on leaf values, no row or column subsampling and no depth limit, because the number of leaves, the minimum leaf size and early stopping already control complexity. The seed (42), thread count and deterministic mode only make runs reproducible. The GLM uses cubic splines with knots at quantiles of each input and a convergence tolerance of 0.001.
 

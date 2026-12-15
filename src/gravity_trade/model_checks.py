@@ -24,6 +24,14 @@ PATIENCE_CHECKS = (5, 10, 20, 50, 100)
 STRICT_MIN_DELTA = 0.002
 # Test rows used to compare the project's PDP with DALEX.
 DALEX_ROWS = 2000
+# Test rows used for Friedman's H-statistic; the cost grows with their square.
+INTERACTION_ROWS = 300
+# Core gravity pairs whose interaction strength is reported.
+INTERACTION_PAIRS = (
+    ("log_dist", "log_gdp_o_lag"),
+    ("log_dist", "log_gdp_d_lag"),
+    ("log_gdp_o_lag", "log_gdp_d_lag"),
+)
 
 
 def stopping_point(loss: np.ndarray, patience: int, minimum: float) -> tuple[int, int]:
@@ -205,3 +213,65 @@ def validate_dalex_pdp(
     result["absolute_difference"] = (result.manual_pdp - result.dalex_pdp).abs()
     np.testing.assert_allclose(result.manual_pdp, result.dalex_pdp, rtol=0, atol=1e-9)
     return result
+
+
+def centered_dependence(
+    model: Pipeline, rows: pd.DataFrame, features: list[str]
+) -> np.ndarray:
+    """Return the centered partial dependence at each row's own feature values.
+
+    Args:
+        model: Fitted prediction pipeline.
+        rows: Observations used both as evaluation points and as background.
+        features: Predictors fixed jointly at each row's values.
+
+    Returns:
+        One centered partial dependence value per row.
+    """
+    count = len(rows)
+    background = pd.concat([rows] * count, ignore_index=True)
+    for feature in features:
+        background[feature] = np.repeat(rows[feature].to_numpy(), count)
+    dependence_values = model.predict(background).reshape(count, count).mean(axis=1)
+    return dependence_values - dependence_values.mean()
+
+
+def interaction_strength(
+    models: dict[str, Pipeline],
+    sample: pd.DataFrame,
+    pairs: tuple[tuple[str, str], ...] = INTERACTION_PAIRS,
+) -> pd.DataFrame:
+    """Compute Friedman's pairwise H-squared statistic for each model.
+
+    H-squared is the share of the joint partial dependence of two features
+    that their separate partial dependences do not explain: zero for an
+    additive model, larger for stronger interaction.
+
+    Args:
+        models: Fitted prediction pipelines indexed by estimator name.
+        sample: Evaluation rows in the format the pipelines expect.
+        pairs: Feature pairs to test.
+
+    Returns:
+        One H-squared value per model and feature pair.
+    """
+    rows = sample.iloc[:INTERACTION_ROWS].reset_index(drop=True)
+    records = []
+    for name, model in models.items():
+        for first, second in pairs:
+            joint = centered_dependence(model, rows, [first, second])
+            separate = centered_dependence(model, rows, [first]) + centered_dependence(
+                model, rows, [second]
+            )
+            records.append(
+                {
+                    "model": name,
+                    "feature_1": first,
+                    "feature_2": second,
+                    "rows": len(rows),
+                    "h_squared": float(
+                        np.sum((joint - separate) ** 2) / np.sum(joint**2)
+                    ),
+                }
+            )
+    return pd.DataFrame(records)

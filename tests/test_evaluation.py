@@ -143,3 +143,31 @@ def test_grouped_errors_draws_year_errors(tmp_path: Path) -> None:
     grouped_errors(combined, tmp_path, rng)
     for name in ("errors_year.csv", "bootstrap.csv", "year_errors.png"):
         assert (tmp_path / name).stat().st_size > 0
+
+
+def test_interaction_strength_separates_additive_and_product_models() -> None:
+    """Score zero interaction for a sum and a clear one for a product."""
+    import pandas as pd
+    from sklearn.linear_model import LinearRegression
+    from sklearn.pipeline import Pipeline
+    from sklearn.preprocessing import FunctionTransformer
+
+    from gravity_trade.model_checks import interaction_strength
+
+    rng = np.random.default_rng(0)
+    sample = pd.DataFrame(rng.normal(size=(40, 2)), columns=["a", "b"])
+    additive = Pipeline([("linear", LinearRegression())]).fit(
+        sample, sample.a + sample.b
+    )
+    product = Pipeline(
+        [
+            ("expand", FunctionTransformer(lambda x: x.assign(ab=x.a * x.b))),
+            ("linear", LinearRegression()),
+        ]
+    ).fit(sample, sample.a + sample.b + sample.a * sample.b)
+    result = interaction_strength(
+        {"additive": additive, "product": product}, sample, (("a", "b"),)
+    ).set_index("model")
+    assert result.loc["additive", "h_squared"] == pytest.approx(0, abs=1e-12)
+    assert result.loc["product", "h_squared"] > 0.1
+    assert result["rows"].eq(40).all()
