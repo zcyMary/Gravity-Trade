@@ -22,12 +22,9 @@ CEPII archive ──prepare──▶ data/gravity.parquet ──train──▶ r
 | Step | Command | Reads | Writes |
 | --- | --- | --- | --- |
 | 1. Install | `pixi install --locked` | `pixi.toml`, `pixi.lock` | The project environment in `.pixi/` |
-| 2. Check the code (optional) | `pixi run --locked test` | `tests/` | A pass or fail report in the terminal; no data needed |
-| 3. Prepare the data | `pixi run --locked prepare`, or run the EDA notebook | `data/raw/Gravity_csv_V202211.zip` (downloaded on first use, about 207 MB) | `data/gravity.parquet`; `results/model_results/cleaning.csv` and `features.csv`. The notebook also writes `results/eda/` |
-| 4. Train and evaluate | `pixi run --locked train` | `data/gravity.parquet`, `config.yaml` | Fitted models, results and figures in `results/model_results/` |
-| 5. Log the run (optional) | `pixi run --locked -e tracking track` | `results/model_results/` | `results/model_results/mlflow.db` and `mlflow_artifacts/` |
-
-All settings, such as the seed, test share, number of folds, search ranges and number of trials, are in [config.yaml](config.yaml).
+| 2. Prepare the data | `pixi run --locked prepare`, or run the EDA notebook | `data/raw/Gravity_csv_V202211.zip` (downloaded on first use, about 207 MB) | `data/gravity.parquet`; `results/model_results/cleaning.csv` and `features.csv`. The notebook also writes `results/eda/` |
+| 3. Train and evaluate | `pixi run --locked train` | `data/gravity.parquet`, `config.yaml` | Fitted models, results and figures in `results/model_results/` |
+| 4. Log the run (optional) | `pixi run --locked -e tracking track` | `results/model_results/` | `results/model_results/mlflow.db` and `mlflow_artifacts/` |
 
 ## 1. Set up the project
 
@@ -44,12 +41,6 @@ All settings, such as the seed, test share, number of folds, search ranges and n
 
    ```sh
    pixi install --locked
-   ```
-
-5. Optionally, check that everything works by running the automated tests. They use small generated examples and take a few seconds.
-
-   ```sh
-   pixi run --locked test
    ```
 
 ## 2. Prepare the data
@@ -120,7 +111,13 @@ All outputs of `prepare` and `train` are in `results/model_results/`. A good rea
 | `results/model_results/additive.csv`, `interactions.csv` | LightGBM refitted with one feature per tree, and pairwise interaction strength (Friedman's H²) of the core gravity inputs |
 | `results/model_results/design.json`, `run_manifest.json` | Split and selected settings; code revision, configuration, prepared-data checksum and timing |
 
-## Reproducibility and code checks
+## Tests, reproducibility and code checks
+
+The automated tests check the code on small generated examples, so they need no data and take a few seconds:
+
+```sh
+pixi run --locked test
+```
 
 The random seed is fixed at 42 in `config.yaml`. It controls the country-pair split, the tuning sample, the cross-validation folds, the Optuna search and LightGBM, which also runs in deterministic mode. Rerunning `train` on the same machine therefore reproduces the same results.
 
