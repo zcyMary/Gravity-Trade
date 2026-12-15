@@ -113,7 +113,7 @@ All outputs of `prepare` and `train` are in `results/model_results/`. A good rea
 
 ### Predict with a saved model
 
-The saved pipelines take rows with the same columns and types as `data/gravity.parquet`. Pass new rows through `prediction_inputs` first: it checks that every required column is present, has the right type, has no infinite values and no missing GDP, distance, year or country code, and it keeps only the columns the model reads, so the target and other non-feature columns cannot reach the model. Run this from the project folder with `pixi run --locked python`:
+The held-out evaluation above is already done by `train`. This section shows how to reuse the saved models on new data whose trade is unknown, such as later years or a changed trade agreement, without training again. The saved pipelines take rows with the same columns and types as `data/gravity.parquet`. Pass new rows through `prediction_inputs` first: it checks that every required column is present, has the right type, has no infinite values and no missing GDP, distance, year or country code, and it keeps only the columns the model reads, so the target and other non-feature columns cannot reach the model. Run this from the project folder with `pixi run --locked python`:
 
 ```python
 import joblib
@@ -121,9 +121,10 @@ import pandas as pd
 
 from gravity_trade.preprocessing import prediction_inputs
 
-rows = pd.read_parquet("data/gravity.parquet").head()
+# Your new exporter-importer-year rows, with the columns of data/gravity.parquet
+new_rows = pd.read_parquet("path/to/new_rows.parquet")
 model = joblib.load("results/model_results/lgbm.joblib")
-model.predict(prediction_inputs(rows, "LGBM"))  # log exports; use "GLM" for glm.joblib
+model.predict(prediction_inputs(new_rows, "LGBM"))  # log exports; use "GLM" for glm.joblib
 ```
 
 ## Tests, reproducibility and code checks
