@@ -89,7 +89,7 @@ To try different settings, edit [config.yaml](config.yaml) and run `train` again
 
 ## 4. Read the results
 
-All outputs of `prepare` and `train` are in `results/model_results/`. The table groups them by stage; file names in the groups after **Data** are relative to that folder. Scores are on log exports, so higher R² and lower MSE are better.
+All outputs of `prepare` and `train` are in `results/model_results/`. The table groups them by stage; file names in the groups after **Data** are relative to that folder.
 
 | Path | What it contains |
 | --- | --- |
