@@ -1407,16 +1407,24 @@ def _screening_summary(audit: pd.DataFrame, row_count: int) -> dict[str, str]:
     kept = audit.rule.eq(PASSES)
     coverage = audit.rule.eq(COVERAGE)
     redundancy = audit.rule.eq(REDUNDANT)
+    kept_missing = audit.loc[kept, "missing_pct"].max()
+    dropped_missing = audit.loc[coverage, "missing_pct"].min()
+    dropped_spearman = audit.loc[redundancy, "spearman_counterpart"].abs().min()
     return {
         "Study rows": f"{row_count:,}",
         "Source fields retained": f"{kept.sum():,}",
         f"Fields dropped for missingness (>{MAX_MISSING_PCT:g}%)": str(coverage.sum()),
-        f"Fields dropped for redundancy (absolute Spearman ≥ {REDUNDANT_SPEARMAN:g})": str(
-            redundancy.sum()
+        (
+            "Fields dropped for redundancy "
+            f"(absolute Spearman ≥ {REDUNDANT_SPEARMAN:g})"
+        ): str(redundancy.sum()),
+        "Highest missing share among retained fields": f"{kept_missing:.2f}%",
+        "Lowest missing share among fields dropped for missingness": (
+            f"{dropped_missing:.2f}%"
         ),
-        "Highest missing share among retained fields": f"{audit.loc[kept, 'missing_pct'].max():.2f}%",
-        "Lowest missing share among fields dropped for missingness": f"{audit.loc[coverage, 'missing_pct'].min():.2f}%",
-        "Lowest absolute Spearman among fields dropped for redundancy": f"{audit.loc[redundancy, 'spearman_counterpart'].abs().min():.4f}",
+        "Lowest absolute Spearman among fields dropped for redundancy": (
+            f"{dropped_spearman:.4f}"
+        ),
     }
 
 

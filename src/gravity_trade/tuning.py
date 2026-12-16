@@ -29,7 +29,7 @@ def estimator_grid(name: str = "GLM") -> dict[str, Any]:
     """Return Gaussian penalty settings and spline knots for the nonlinear GLM.
 
     Args:
-        name: Model name or source feature key, as applicable.
+        name: GLM, whose grid includes spline knots, or GLM-linear.
 
     Returns:
         Grid-search dimension names and candidate values.
@@ -160,7 +160,7 @@ def tune(
     """Select settings on sampled training pairs and refit on all training rows.
 
     Args:
-        name: Model name or source feature key, as applicable.
+        name: Model to tune: GLM, GLM-linear or LGBM.
         train: Prepared observations assigned to training.
         csv_path: Destination for the complete tuning trial table.
 
@@ -307,7 +307,12 @@ def tune_trees(
     study = optuna.create_study(direction="minimize", sampler=sampler, pruner=pruner)
 
     def objective(trial: optuna.Trial) -> float:
-        """Execute the objective step.
+        """Score one sampled LightGBM setting by grouped cross-validation.
+
+        Each fold stops early on its inner split and is scored on its outer
+        validation pairs. The trial is pruned between folds when its running
+        mean error is worse than the median that earlier trials reported after
+        the same number of folds.
 
         Args:
             trial: Optuna trial receiving parameters, intermediate losses, and

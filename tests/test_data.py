@@ -1,6 +1,7 @@
 """Validate archive checks independently of the CEPII server."""
 
 from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -43,3 +44,39 @@ def test_all_columns_are_opt_in(
     monkeypatch.setattr(data, "SHA256", sha256(archive.read_bytes()).hexdigest())
     assert list(data.load_data(raw_dir=tmp_path, all_columns=True)) == columns
     assert set(data.load_data(raw_dir=tmp_path)) == set(data.COLUMNS)
+
+
+@pytest.mark.parametrize(
+    ("payload", "kept"), [(b"pinned archive", True), (b"tampered archive", False)]
+)
+def test_download_keeps_only_verified_archive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, payload: bytes, kept: bool
+) -> None:
+    """Keep a download whose checksum matches and delete one that does not."""
+    monkeypatch.setattr(data, "SHA256", sha256(b"pinned archive").hexdigest())
+    monkeypatch.setattr(data, "urlopen", lambda url, timeout: BytesIO(payload))
+    archive = tmp_path / "raw" / data.RELEASE
+    if kept:
+        data.download_archive(archive)
+        assert archive.read_bytes() == payload
+    else:
+        with pytest.raises(ValueError, match="Invalid CEPII download"):
+            data.download_archive(archive)
+        assert not archive.exists()
+    assert not archive.with_suffix(".part").exists()
+
+
+def test_interrupted_download_leaves_no_partial_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Delete the partial file when the connection fails mid-download."""
+
+    def fail(url: str, timeout: float) -> BytesIO:
+        raise TimeoutError("server did not answer")
+
+    monkeypatch.setattr(data, "urlopen", fail)
+    archive = tmp_path / data.RELEASE
+    with pytest.raises(TimeoutError):
+        data.download_archive(archive)
+    assert not archive.exists()
+    assert not archive.with_suffix(".part").exists()

@@ -2,7 +2,8 @@
 
 from hashlib import file_digest
 from pathlib import Path
-from urllib.request import urlretrieve
+from shutil import copyfileobj
+from urllib.request import urlopen
 from zipfile import ZipFile
 
 import pandas as pd
@@ -13,6 +14,8 @@ from gravity_trade.paths import RAW
 RELEASE = "Gravity_csv_V202211.zip"
 URL = "https://www.cepii.fr/DATA_DOWNLOAD/gravity/data/" + RELEASE
 SHA256 = "7ffea0510a536587f2f9295bbafef4a312a36b366acc256eb6d9770fe35e44b1"
+# Seconds to wait for the CEPII server before the download fails.
+DOWNLOAD_TIMEOUT = 60
 # Calendar years read from the archive (config.yaml); the first supplies lags.
 FIRST_YEAR, LAST_YEAR = CONFIG["years"]
 SIDES = ("o", "d")
@@ -72,6 +75,36 @@ COLUMNS = [
 ]
 
 
+def download_archive(archive: Path) -> None:
+    """Download the pinned CEPII archive and keep it only if its checksum matches.
+
+    The file is written to a temporary .part file first. If the download stops
+    or the checksum differs, the partial file is deleted, so a later run starts
+    again from a clean state.
+
+    Args:
+        archive: Destination path of the verified ZIP.
+
+    Returns:
+        None.
+    """
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    partial = archive.with_suffix(".part")
+    try:
+        with (
+            urlopen(URL, timeout=DOWNLOAD_TIMEOUT) as response,
+            partial.open("wb") as stream,
+        ):
+            copyfileobj(response, stream)
+        with partial.open("rb") as stream:
+            if file_digest(stream, "sha256").hexdigest() != SHA256:
+                raise ValueError(f"Invalid CEPII download from {URL}")
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        raise
+    partial.replace(archive)
+
+
 def load_data(
     years: tuple[int, int] = (FIRST_YEAR, LAST_YEAR),
     raw_dir: Path = RAW,
@@ -99,13 +132,7 @@ def load_data(
     """
     archive = raw_dir / RELEASE
     if force_download or not archive.exists():
-        raw_dir.mkdir(parents=True, exist_ok=True)
-        partial = archive.with_suffix(".part")
-        urlretrieve(URL, partial)
-        with partial.open("rb") as stream:
-            if file_digest(stream, "sha256").hexdigest() != SHA256:
-                raise ValueError(f"Invalid CEPII download: {partial}")
-        partial.replace(archive)
+        download_archive(archive)
     with archive.open("rb") as stream:
         if file_digest(stream, "sha256").hexdigest() != SHA256:
             raise ValueError(f"Invalid CEPII checksum. Replace {archive}.")

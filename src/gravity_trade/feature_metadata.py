@@ -12,13 +12,15 @@ FEATURE_METADATA = {
         "Exporter ISO3 identifier",
         "ISO3 code",
         "iso3_o",
-        "Retain the source code for the pair key, LightGBM remoteness and GLM country effects.",
+        "Retain the source code for the pair key, LightGBM remoteness and GLM "
+        "country effects.",
     ),
     "iso3_d": (
         "Importer ISO3 identifier",
         "ISO3 code",
         "iso3_d",
-        "Retain the source code for the pair key, LightGBM remoteness and GLM country effects.",
+        "Retain the source code for the pair key, LightGBM remoteness and GLM "
+        "country effects.",
     ),
     "tradeflow_baci": (
         "Observed positive bilateral merchandise exports",
@@ -154,7 +156,8 @@ for side, role, partner in (("o", "Exporter", "d"), ("d", "Importer", "o")):
                 f"{role} population in the prior year",
                 "natural log of thousands of people",
                 f"pop_{side}, country_id_{side}, year",
-                "Match the country ID and exact prior calendar year; log positive population.",
+                "Match the country ID and exact prior calendar year; "
+                "log positive population.",
             ),
             f"legal_new_{side}": (
                 f"{role} legal origin after transition",
@@ -172,7 +175,8 @@ for side, role, partner in (("o", "Exporter", "d"), ("d", "Importer", "o")):
                 f"{role} economic remoteness from trading partners",
                 "GDP-weighted natural log of km",
                 f"iso3_{side}, dist, gdp_{partner}, year",
-                "Fit a partner lagged-GDP-weighted mean of log distances on training links; use the training median for unseen codes.",
+                "Fit a partner lagged-GDP-weighted mean of log distances on "
+                "training links; use the training median for unseen codes.",
             ),
             **{
                 f"{membership}_{side}": (

@@ -143,11 +143,13 @@ The held-out evaluation above is already done by `train`. This section shows how
 import joblib
 import pandas as pd
 
+from gravity_trade.paths import MODEL_RESULTS
 from gravity_trade.preprocessing import prediction_inputs
 
-# Your new exporter-importer-year rows, with the columns of data/gravity.parquet
-new_rows = pd.read_parquet("path/to/new_rows.parquet")
-model = joblib.load("results/model_results/lgbm.joblib")
+# Your new exporter-importer-year rows, with the columns of data/gravity.parquet.
+# Replace the placeholder with the absolute path of your own file.
+new_rows = pd.read_parquet("/absolute/path/to/new_rows.parquet")
+model = joblib.load(MODEL_RESULTS / "lgbm.joblib")
 model.predict(prediction_inputs(new_rows, "LGBM"))  # log exports; use "GLM" for glm.joblib
 ```
 
