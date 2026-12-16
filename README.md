@@ -115,7 +115,7 @@ All outputs of `prepare` and `train` are in `results/model_results/`. The table 
 | `calibration.csv`, `calibration.png` | Mean observed against mean predicted values in 20 quantile bins |
 | `lorenz.png` | How well each model ranks flows by value (Lorenz curves and normalised Gini) |
 | `errors_year.csv`, `year_errors.png` | Held-out MSE of both models by trade year |
-| `errors_distance_bin.csv` | Held-out MSE in cells of distance by exporter GDP |
+| `errors_distance_bin.csv`, `cell_errors.png` | Held-out MSE in cells of distance by exporter GDP |
 | `pair_means.csv` | Mean observed and predicted values for each held-out country pair |
 | **Model explanations** | |
 | `importance.csv`, `block_importance.csv` | Permutation importance of each feature and of each feature block |

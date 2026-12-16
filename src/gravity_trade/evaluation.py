@@ -13,6 +13,7 @@ from gravity_trade.config import CONFIG, SEED
 from gravity_trade.plotting import (
     plot_ale,
     plot_calibration,
+    plot_cell_errors,
     plot_lorenz,
     plot_pdp,
     plot_predictions,
@@ -74,6 +75,12 @@ def grouped_errors(combined: pd.DataFrame, out: Path, rng: np.random.Generator) 
         combined.groupby(grouping, observed=True)[errors].agg(["size", "mean"]).to_csv(
             out / f"errors_{grouping[0]}.csv"
         )
+    plot_cell_errors(
+        combined.groupby(["distance_bin", "exporter_gdp_bin"], observed=True)[errors]
+        .mean()
+        .rename(columns=lambda c: c.replace("_sqerr", "_mse")),
+        out,
+    )
     combined["difference"] = combined.GLM_sqerr - combined.LGBM_sqerr
     clusters = combined.groupby("pair").difference.agg(["sum", "size"]).to_numpy()
     draws = []

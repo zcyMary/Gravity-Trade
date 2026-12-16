@@ -124,7 +124,7 @@ def test_calibration_and_ale_figures(tmp_path: Path) -> None:
 
 
 def test_grouped_errors_draws_year_errors(tmp_path: Path) -> None:
-    """Save the subgroup tables, the bootstrap interval and the year figure."""
+    """Save the subgroup tables, the bootstrap interval and both error figures."""
     from gravity_trade.evaluation import grouped_errors
 
     rng = np.random.default_rng(0)
@@ -141,7 +141,13 @@ def test_grouped_errors_draws_year_errors(tmp_path: Path) -> None:
     combined["GLM"] = combined.actual + rng.normal(0, 1, rows)
     combined["LGBM"] = combined.actual + rng.normal(0, 0.5, rows)
     grouped_errors(combined, tmp_path, rng)
-    for name in ("errors_year.csv", "bootstrap.csv", "year_errors.png"):
+    for name in (
+        "errors_year.csv",
+        "errors_distance_bin.csv",
+        "bootstrap.csv",
+        "year_errors.png",
+        "cell_errors.png",
+    ):
         assert (tmp_path / name).stat().st_size > 0
 
 
