@@ -33,7 +33,10 @@ pre-commit = "*"
 [tasks]
 prepare = "gravity-prepare"
 train = "gravity-train"
+# Prepare the data, then train and evaluate the models, in one command.
+all = { cmd = "gravity-train", depends-on = ["prepare"] }
 test = "pytest -q"
+lint = "pre-commit run --all-files"
 notebook = "jupyter lab"
 
 [feature.tracking.pypi-dependencies]

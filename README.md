@@ -73,6 +73,8 @@ Once `data/gravity.parquet` exists, run:
 pixi run --locked train
 ```
 
+To prepare the data and train the models in one go, run `pixi run --locked all` instead of steps 2 and 3.
+
 Training and evaluation took about 18 minutes in a verified run on an Apple Silicon Mac. The terminal prints the progress of each step.
 
 Inside `train`, the steps run in this order:
@@ -166,7 +168,7 @@ The random seed is fixed at 42 in `config.yaml`. It controls the country-pair sp
 The code checks look at the code itself: formatting, linting, type hints, notebook outputs and configuration files. They need no data and can be run at any time after installing the environment. They need a Git checkout: a clone of the repository, or an extracted folder that contains its `.git` directory. GitHub's **Download ZIP** leaves out the Git metadata, but you can still prepare the data, train the models and run the tests. In a Git checkout, run all checks with:
 
 ```sh
-pixi run --locked pre-commit run --all-files
+pixi run --locked lint
 ```
 
 During development, the same checks ran automatically before every commit through a Git hook, installed with `pixi run --locked pre-commit install`. GitHub Actions (`.github/workflows/ci.yml`) also runs the tests and all code checks on every pull request and every push to `main`.
