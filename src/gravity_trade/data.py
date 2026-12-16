@@ -16,6 +16,8 @@ URL = "https://www.cepii.fr/DATA_DOWNLOAD/gravity/data/" + RELEASE
 SHA256 = "7ffea0510a536587f2f9295bbafef4a312a36b366acc256eb6d9770fe35e44b1"
 # Seconds to wait for the CEPII server before the download fails.
 DOWNLOAD_TIMEOUT = 60
+# Rows read from the CEPII CSV at a time, which bounds peak memory.
+CSV_CHUNK_ROWS = 200_000
 # Calendar years read from the archive (config.yaml); the first supplies lags.
 FIRST_YEAR, LAST_YEAR = CONFIG["years"]
 SIDES = ("o", "d")
@@ -140,7 +142,7 @@ def load_data(
         chunks = pd.read_csv(
             stream,
             usecols=None if all_columns else COLUMNS,
-            chunksize=200_000,
+            chunksize=CSV_CHUNK_ROWS,
             low_memory=False,
         )
         return pd.concat(

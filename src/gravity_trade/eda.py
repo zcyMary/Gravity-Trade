@@ -8,6 +8,7 @@ import pandas as pd
 from pandas.api.types import is_numeric_dtype
 
 from gravity_trade.data import (
+    CSV_CHUNK_ROWS,
     DISTANCE_COLUMNS,
     MIRROR_COLUMNS,
     RELEASE,
@@ -362,6 +363,14 @@ FEATURE_DECISIONS: dict[str, tuple[str, str, str]] = {
 # Thresholds applied to every source column, measured on the study population.
 REDUNDANT_SPEARMAN = 0.9
 MAX_MISSING_PCT = 30.0
+# Fewest complete rows for Cramér's V or the correlation ratio.
+MIN_ASSOCIATION_ROWS = 30
+# Tukey outlier fences, in interquartile ranges beyond the quartiles.
+TUKEY_FENCE = 1.5
+# Quantile bins of log distance and equal-sized groups of combined GDP in
+# distance_by_gdp.
+DISTANCE_BINS = 25
+GDP_GROUPS = ["Low GDP product", "Middle GDP product", "High GDP product"]
 LEAKAGE = "1 leakage"
 DEFINITION_FUTURE = "2 measured after the target year"
 DEFINITION_DETERMINED = "3 determined by kept columns"
@@ -484,11 +493,11 @@ def conditioned_distance(train: pd.DataFrame) -> pd.DataFrame:
         .dropna()
         .copy()
     )
-    rows["bin"] = pd.qcut(rows.log_dist, 25, labels=False, duplicates="drop")
+    rows["bin"] = pd.qcut(rows.log_dist, DISTANCE_BINS, labels=False, duplicates="drop")
     rows["gdp_group"] = pd.qcut(
         rows.log_gdp_o_lag + rows.log_gdp_d_lag,
-        3,
-        labels=["Low GDP product", "Middle GDP product", "High GDP product"],
+        len(GDP_GROUPS),
+        labels=GDP_GROUPS,
     )
     centers = np.exp(rows.groupby("bin").log_dist.mean())
     grouped = (
@@ -606,7 +615,7 @@ def dataset_shapes(
     """
     rows, first, last = 0, [], []
     with ZipFile(raw_dir / RELEASE) as zipped, zipped.open("Gravity_V202211.csv") as f:
-        for chunk in pd.read_csv(f, usecols=["year"], chunksize=500_000):
+        for chunk in pd.read_csv(f, usecols=["year"], chunksize=CSV_CHUNK_ROWS):
             rows += len(chunk)
             first.append(chunk.year.min())
             last.append(chunk.year.max())
@@ -1207,11 +1216,12 @@ def _cramers_v(left: np.ndarray, right: np.ndarray) -> float:
         right: Integer codes, with -1 for missing.
 
     Returns:
-        Association on a 0-1 scale, NaN with fewer than 30 rows or one level.
+        Association on a 0-1 scale, NaN with fewer than
+        MIN_ASSOCIATION_ROWS rows or one level.
     """
     valid = (left >= 0) & (right >= 0)
     n = valid.sum()
-    if n < 30:
+    if n < MIN_ASSOCIATION_ROWS:
         return np.nan
     a, a_levels = pd.factorize(left[valid])
     b, b_levels = pd.factorize(right[valid])
@@ -1236,10 +1246,11 @@ def _correlation_ratio(labels: np.ndarray, values: np.ndarray) -> float:
         values: Numeric values, NaN for missing.
 
     Returns:
-        Eta on a 0-1 scale, NaN with fewer than 30 rows or no variation.
+        Eta on a 0-1 scale, NaN with fewer than MIN_ASSOCIATION_ROWS rows
+        or no variation.
     """
     valid = (labels >= 0) & np.isfinite(values)
-    if valid.sum() < 30:
+    if valid.sum() < MIN_ASSOCIATION_ROWS:
         return np.nan
     codes, levels = pd.factorize(labels[valid])
     centered = values[valid] - values[valid].mean()
@@ -1288,7 +1299,7 @@ def association_matrices(
 
 
 def outlier_shares(frame: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
-    """Count values beyond 1.5 interquartile ranges, in levels and in logs.
+    """Count values beyond the Tukey fences, in levels and in logs.
 
     A large drop after the log shows that the "outliers" are the long right
     tail of a skewed quantity rather than isolated errors.
@@ -1309,10 +1320,11 @@ def outlier_shares(frame: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
             values: Observed values of one column.
 
         Returns:
-            Percent of values below Q1 - 1.5 IQR or above Q3 + 1.5 IQR.
+            Percent of values more than TUKEY_FENCE interquartile ranges
+            below Q1 or above Q3.
         """
         q1, q3 = values.quantile([0.25, 0.75])
-        fence = 1.5 * (q3 - q1)
+        fence = TUKEY_FENCE * (q3 - q1)
         return 100 * (values.lt(q1 - fence) | values.gt(q3 + fence)).mean()
 
     rows = {}
@@ -1331,7 +1343,16 @@ def outlier_shares(frame: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
 
 
 def _apply_rule(row: pd.Series) -> str:
-    """Return the first selection rule that a source column fails."""
+    """Return the first selection rule that a source column fails.
+
+    Args:
+        row: One source column's decision, missing share and Spearman with its
+            counterpart, indexed by column name.
+
+    Returns:
+        The label of the first failed rule, the key or target decision, or
+        PASSES.
+    """
     if row.decision in (_KEY, _TARGET):
         return row.decision
     if row.name in TARGET_VERSIONS:
@@ -1346,7 +1367,16 @@ def _apply_rule(row: pd.Series) -> str:
 
 
 def _screening_rules(study: pd.DataFrame, source_fields: pd.DataFrame) -> pd.DataFrame:
-    """Recalculate threshold statistics and apply the ordered feature rules."""
+    """Recalculate threshold statistics and apply the ordered feature rules.
+
+    Args:
+        study: Observations the statistics are measured on.
+        source_fields: One row per source column with its decision.
+
+    Returns:
+        source_fields with the missing share, the counterpart column, their
+        Spearman correlation and the first failed rule.
+    """
     table = source_fields.copy()
     table["missing_pct"] = study[table.index].isna().mean().mul(100)
     table["counterpart"] = pd.Series(COUNTERPARTS).reindex(table.index)
@@ -1403,7 +1433,15 @@ def feature_decisions(study: pd.DataFrame) -> pd.DataFrame:
 
 
 def _screening_summary(audit: pd.DataFrame, row_count: int) -> dict[str, str]:
-    """Format the screening counts and values nearest the selection thresholds."""
+    """Format the screening counts and values nearest the selection thresholds.
+
+    Args:
+        audit: Screening table returned by _screening_rules.
+        row_count: Number of observations the statistics were measured on.
+
+    Returns:
+        Formatted counts and threshold-adjacent values, keyed by description.
+    """
     kept = audit.rule.eq(PASSES)
     coverage = audit.rule.eq(COVERAGE)
     redundancy = audit.rule.eq(REDUNDANT)

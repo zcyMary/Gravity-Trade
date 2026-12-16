@@ -18,6 +18,7 @@ def log_run(out: Path = MODEL_RESULTS) -> str:
     Returns:
         The local MLflow run ID.
     """
+    # MLflow is installed only in the tracking environment.
     from mlflow import MlflowClient
 
     manifest = json.loads((out / "run_manifest.json").read_text(encoding="utf-8"))

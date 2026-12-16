@@ -9,6 +9,7 @@ import pandas as pd
 import pytest
 
 from gravity_trade.data import COLUMNS
+from gravity_trade.model_training import split_pairs
 from gravity_trade.preprocessing import (
     COUNTRY_EFFECTS,
     FEATURES,
@@ -17,6 +18,7 @@ from gravity_trade.preprocessing import (
     TARGET_YEARS,
     clean,
     prediction_inputs,
+    validate_prepared,
     validate_training_data,
 )
 
@@ -48,9 +50,6 @@ def test_exact_lags_and_symmetric_group() -> None:
 
 def test_prepared_data_respects_validation_contract() -> None:
     """Accept the clean panel and reject invalid targets or duplicate directed keys."""
-    from gravity_trade.model_training import split_pairs
-    from gravity_trade.preprocessing import validate_prepared
-
     rows = []
     for year in (1995, 1996, 2020, 2021):
         for origin, destination in (
