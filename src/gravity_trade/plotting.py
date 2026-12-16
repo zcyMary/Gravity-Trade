@@ -1181,3 +1181,62 @@ def plot_year_errors(errors: pd.DataFrame, out: Path) -> None:
     ax.margins(x=0.09)
     fig.savefig(out / "year_errors.png", dpi=150)
     plt.close(fig)
+
+
+def plot_cell_errors(errors: pd.DataFrame, out: Path) -> None:
+    """Draw each model's holdout MSE in cells of distance by exporter GDP.
+
+    Args:
+        errors: Holdout MSE indexed by ``distance_bin`` and ``exporter_gdp_bin``
+            intervals of log distance and log exporter GDP, with one ``GLM_mse``
+            and one ``LGBM_mse`` column.
+        out: Destination directory for generated tables or figures.
+
+    Returns:
+        None.
+    """
+    grids = {
+        name: errors[f"{name}_mse"].unstack("distance_bin").sort_index(ascending=False)
+        for name in ("GLM", "LGBM")
+    }
+    columns = grids["GLM"].columns
+    distance_labels = [
+        f"{np.exp(max(b.left, 0)):,.0f}–{np.exp(b.right):,.0f}" for b in columns
+    ]
+    rows = len(grids["GLM"])
+    gdp_labels = [
+        f"Q{rows - i}"
+        + (" largest" if i == 0 else " smallest" if i == rows - 1 else "")
+        for i in range(rows)
+    ]
+    upper = max(float(grid.to_numpy().max()) for grid in grids.values())
+    lower_cells = int((grids["LGBM"] < grids["GLM"]).to_numpy().sum())
+    fig, axes = plt.subplots(1, 2, figsize=(8, 3.8), sharey=True, layout="constrained")
+    for ax, (name, grid) in zip(axes, grids.items(), strict=True):
+        image = ax.imshow(
+            grid.to_numpy(), cmap="YlOrRd", vmin=0, vmax=upper, aspect="auto"
+        )
+        for (i, j), value in np.ndenumerate(grid.to_numpy()):
+            ax.text(
+                j,
+                i,
+                f"{value:.1f}",
+                ha="center",
+                va="center",
+                fontsize=8,
+                color="white" if value > 0.6 * upper else "black",
+            )
+        ax.set_xticks(range(len(columns)), distance_labels, rotation=30, ha="right")
+        ax.set_yticks(range(rows), gdp_labels)
+        ax.set(
+            title="LightGBM" if name == "LGBM" else name,
+            xlabel="Bilateral distance, km",
+        )
+    axes[0].set_ylabel("Exporter GDP quintile")
+    fig.colorbar(image, ax=axes, shrink=0.85, label="Holdout log-trade MSE")
+    fig.suptitle(
+        f"LightGBM has the lower test-pair error in {lower_cells} of "
+        f"{grids['GLM'].size} cells"
+    )
+    fig.savefig(out / "cell_errors.png", dpi=150)
+    plt.close(fig)
