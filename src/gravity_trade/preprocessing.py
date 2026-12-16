@@ -307,9 +307,6 @@ def save_prepared(
 def main() -> None:
     """Write the Parquet, cleaning audit and feature manifest.
 
-    Args:
-        None.
-
     Returns:
         None.
     """

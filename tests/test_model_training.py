@@ -11,12 +11,19 @@ import pytest
 from glum import GeneralizedLinearRegressor
 from sklearn.model_selection import GridSearchCV, GroupKFold
 
+from gravity_trade import model_training
 from gravity_trade.config import CONFIG
 from gravity_trade.evaluation import score
 from gravity_trade.model_training import additive_pipeline, split_pairs
 from gravity_trade.models import pipeline
-from gravity_trade.preprocessing import CORE, validate_features
-from gravity_trade.tuning import boundary_extension, estimator_grid, trial_history
+from gravity_trade.preprocessing import CATEGORICAL, CORE, FEATURES, validate_features
+from gravity_trade.tuning import (
+    boundary_extension,
+    estimator_grid,
+    trial_history,
+    tune,
+    tuning_sample,
+)
 
 
 def test_glm_grid() -> None:
@@ -165,10 +172,6 @@ def test_tree_search_uses_grouped_early_stopping(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Compare grouped Optuna searches at two fixed LightGBM budgets."""
-    from gravity_trade.config import CONFIG
-    from gravity_trade.preprocessing import CATEGORICAL, FEATURES
-    from gravity_trade.tuning import tune
-
     rng = np.random.default_rng(843)
     n = 500
     data = pd.DataFrame({name: rng.normal(size=n) for name in FEATURES})
@@ -235,9 +238,6 @@ def test_tree_search_uses_grouped_early_stopping(
 
 def test_tuning_sample_keeps_complete_pairs(monkeypatch: pytest.MonkeyPatch) -> None:
     """Select an exact pair share and preserve every record of each sampled pair."""
-    from gravity_trade.config import CONFIG
-    from gravity_trade.tuning import tuning_sample
-
     data = pd.DataFrame({"pair_id": np.repeat(np.arange(20), np.arange(1, 21))})
     monkeypatch.setitem(CONFIG, "tuning_fraction", 0.4)
     selected = tuning_sample(data)
@@ -250,8 +250,6 @@ def test_temporal_sensitivity_refits_without_tuning(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Reuse primary settings and send only pre-cutoff rows to the temporal fit."""
-    from gravity_trade import model_training
-
     frame = pd.DataFrame(
         {
             "year": [2015] * 10 + [2016] * 10,

@@ -2,12 +2,44 @@
 
 from pathlib import Path
 from typing import Any
+from zipfile import ZipFile
 
+import IPython.display
 import numpy as np
 import pandas as pd
 import pytest
 
-from gravity_trade.eda import reciprocal_trade
+from gravity_trade import plotting
+from gravity_trade.data import COLUMNS, RELEASE
+from gravity_trade.eda import (
+    CONCEPT_GROUPS,
+    CONTINUOUS_CONCEPTS,
+    COUNTERPARTS,
+    COVERAGE,
+    DEFINITION_FUTURE,
+    DEFINITIONAL_RULES,
+    FEATURE_DECISIONS,
+    LEAKAGE,
+    PASSES,
+    REDUNDANT,
+    TARGET,
+    TARGET_VERSIONS,
+    UNGROUPED,
+    binary_associations,
+    column_overview,
+    column_roles,
+    concept_associations,
+    dataset_shapes,
+    feature_decisions,
+    feature_overview,
+    gdp_coverage_loss,
+    outlier_shares,
+    panel_dimensions,
+    reciprocal_trade,
+    source_columns,
+    target_correlation,
+)
+from gravity_trade.plotting import show
 
 
 def test_reciprocal_trade_matches_year_and_direction() -> None:
@@ -28,9 +60,6 @@ def test_reciprocal_trade_matches_year_and_direction() -> None:
 
 def test_gdp_coverage_loss_counts_missing_exporter() -> None:
     """Attribute a flow removed for missing exporter GDP to that economy."""
-    from gravity_trade.data import COLUMNS
-    from gravity_trade.eda import gdp_coverage_loss
-
     rows = []
     for year in (1995, 1996):
         for origin, dest in (("AAA", "BBB"), ("BBB", "AAA"), ("CCC", "AAA")):
@@ -61,8 +90,6 @@ def test_gdp_coverage_loss_counts_missing_exporter() -> None:
 
 def test_target_correlation_sorts_by_rank_strength() -> None:
     """Rank a monotone predictor first and ignore rows with missing values."""
-    from gravity_trade.eda import target_correlation
-
     frame = pd.DataFrame(
         {
             "log_trade": [1.0, 2.0, 3.0, 4.0, 5.0],
@@ -87,8 +114,6 @@ def test_target_correlation_sorts_by_rank_strength() -> None:
 )
 def test_column_overview_kinds(values: list[object], kind: str) -> None:
     """Classify text, 0/1 and other numeric columns."""
-    from gravity_trade.eda import column_overview
-
     frame = pd.DataFrame({"year": [1, 2, 3], "tradeflow_imf_o": values})
     table = column_overview(frame)
     assert table.at["tradeflow_imf_o", "kind"] == kind
@@ -96,8 +121,6 @@ def test_column_overview_kinds(values: list[object], kind: str) -> None:
 
 def test_feature_overview_lists_present_features() -> None:
     """Describe numeric predictors and mark string predictors as categorical."""
-    from gravity_trade.eda import feature_overview
-
     frame = pd.DataFrame(
         {"log_dist": [1.0, 3.0], "contig": [0.0, 1.0], "legal_new_o": ["1.0", "3.0"]}
     )
@@ -110,11 +133,6 @@ def test_feature_overview_lists_present_features() -> None:
 
 def test_source_columns_reads_header_only(tmp_path: Path) -> None:
     """Return the archive header without needing any data rows."""
-    from zipfile import ZipFile
-
-    from gravity_trade.data import RELEASE
-    from gravity_trade.eda import source_columns
-
     with ZipFile(tmp_path / RELEASE, "w") as zipped:
         zipped.writestr("Gravity_V202211.csv", "year,iso3_o,iso3_d\n")
     assert source_columns(tmp_path) == ["year", "iso3_o", "iso3_d"]
@@ -122,11 +140,6 @@ def test_source_columns_reads_header_only(tmp_path: Path) -> None:
 
 def test_dataset_shapes_counts_every_source_row(tmp_path: Path) -> None:
     """Count source rows across all years and report each frame's year span."""
-    from zipfile import ZipFile
-
-    from gravity_trade.data import RELEASE
-    from gravity_trade.eda import dataset_shapes
-
     with ZipFile(tmp_path / RELEASE, "w") as zipped:
         zipped.writestr("Gravity_V202211.csv", "year,iso3_o\n1990,A\n1995,A\n1996,B\n")
     raw = pd.DataFrame({"year": [1995, 1996], "iso3_o": ["A", "B"]})
@@ -137,8 +150,6 @@ def test_dataset_shapes_counts_every_source_row(tmp_path: Path) -> None:
 
 def test_panel_dimensions_treat_directions_as_distinct_pairs() -> None:
     """Count A to B and B to A as two directed pairs of two economies."""
-    from gravity_trade.eda import panel_dimensions
-
     rows = pd.DataFrame(
         {
             "year": [2000, 2000, 2001],
@@ -159,9 +170,6 @@ def test_panel_dimensions_treat_directions_as_distinct_pairs() -> None:
 
 def test_feature_decisions_match_loaded_columns() -> None:
     """Keep exactly the source columns that the modelling loader reads."""
-    from gravity_trade.data import COLUMNS
-    from gravity_trade.eda import COUNTERPARTS, DEFINITIONAL_RULES, FEATURE_DECISIONS
-
     used = {
         name
         for name, (_, decision, _) in FEATURE_DECISIONS.items()
@@ -174,8 +182,6 @@ def test_feature_decisions_match_loaded_columns() -> None:
 
 def test_column_roles_partition_columns() -> None:
     """Assign every column to exactly one role, treating codes as categories."""
-    from gravity_trade.eda import column_roles
-
     frame = pd.DataFrame(
         {
             "year": [1995, 1996, 1997],
@@ -194,10 +200,6 @@ def test_column_roles_partition_columns() -> None:
 
 def test_outlier_shares_shrink_after_log() -> None:
     """Report fewer Tukey outliers on the log scale for a lognormal tail."""
-    import numpy as np
-
-    from gravity_trade.eda import outlier_shares
-
     values = pd.Series(np.exp(np.random.default_rng(0).normal(size=5_000)))
     table = outlier_shares(pd.DataFrame({"x": values}), ["x"])
     assert table.at["x", "outside_fences_pct"] > table.at["x", "outside_fences_log_pct"]
@@ -206,8 +208,6 @@ def test_outlier_shares_shrink_after_log() -> None:
 
 def test_binary_associations_contrast() -> None:
     """Compute the mean outcome difference between ones and zeros."""
-    from gravity_trade.eda import binary_associations
-
     frame = pd.DataFrame({"flag": [0, 0, 1, None]})
     outcome = pd.Series([1.0, 3.0, 6.0, 9.0])
     table = binary_associations(frame, outcome, pd.Index(["flag"]))
@@ -220,10 +220,6 @@ def test_show_displays_saved_figure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Pass the saved file to IPython's display."""
-    import IPython.display
-
-    from gravity_trade.plotting import show
-
     (tmp_path / "figure.png").write_bytes(
         bytes.fromhex(
             "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
@@ -238,14 +234,6 @@ def test_show_displays_saved_figure(
 
 def test_concept_associations_cover_every_version(tmp_path: Path) -> None:
     """Compare every version of a concept and draw one panel per concept."""
-    from gravity_trade import plotting
-    from gravity_trade.eda import (
-        CONCEPT_GROUPS,
-        CONTINUOUS_CONCEPTS,
-        FEATURE_DECISIONS,
-        concept_associations,
-    )
-
     rng = np.random.default_rng(0)
     n = 200
     columns = {name for group in CONCEPT_GROUPS.values() for name in group}
@@ -280,15 +268,6 @@ def test_concept_associations_cover_every_version(tmp_path: Path) -> None:
 
 def test_concepts_cover_every_source_column() -> None:
     """Place every source column except the target in exactly one concept."""
-    from gravity_trade.eda import (
-        CONCEPT_GROUPS,
-        CONTINUOUS_CONCEPTS,
-        FEATURE_DECISIONS,
-        TARGET,
-        TARGET_VERSIONS,
-        UNGROUPED,
-    )
-
     groups = [*CONTINUOUS_CONCEPTS.values(), *CONCEPT_GROUPS.values()]
     names = [name for group in groups for name in group]
     names += [*UNGROUPED, *TARGET_VERSIONS]
@@ -299,15 +278,6 @@ def test_concepts_cover_every_source_column() -> None:
 
 def test_feature_decisions_follow_the_thresholds() -> None:
     """Report the first rule each column fails and reject inconsistent decisions."""
-    from gravity_trade.eda import (
-        COVERAGE,
-        DEFINITION_FUTURE,
-        LEAKAGE,
-        PASSES,
-        REDUNDANT,
-        feature_decisions,
-    )
-
     rng = np.random.default_rng(0)
     n = 400
     trade = np.exp(rng.normal(size=n))

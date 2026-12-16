@@ -47,9 +47,6 @@ class LightGBMSettings(StrictSettings):
     def validate_bounds(self) -> "LightGBMSettings":
         """Check that each search interval is ordered.
 
-        Args:
-            None.
-
         Returns:
             The validated LightGBM settings object.
         """
@@ -84,9 +81,6 @@ class ExperimentSettings(StrictSettings):
 
         The first modelled year is one after the first extracted year, and the
         future split needs at least one earlier modelled year for training.
-
-        Args:
-            None.
 
         Returns:
             The validated experiment settings object.

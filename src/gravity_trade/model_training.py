@@ -386,9 +386,6 @@ def source_revision(root: Path) -> tuple[str | None, bool | None]:
 def main() -> None:
     """Run primary, diagnostic and robustness evaluations from the prepared data.
 
-    Args:
-        None.
-
     Returns:
         None.
     """

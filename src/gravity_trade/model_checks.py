@@ -159,6 +159,7 @@ def validate_dalex_pdp(
     Returns:
         Matching grid points, predictions, and absolute differences.
     """
+    # Import DALEX here, inside the filter, to silence its import-time warnings.
     with warnings.catch_warnings():
         warnings.filterwarnings(
             "ignore",

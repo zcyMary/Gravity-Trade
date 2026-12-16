@@ -15,6 +15,17 @@ from gravity_trade.config import SEED
 
 matplotlib.use("Agg")
 COLORS = ["#156477", "#C45D38"]
+# Resolution of saved figures. Wide grids and the large notebook heatmaps use
+# less, which keeps the executed notebook below the 5 MB pre-commit limit.
+FIGURE_DPI = 180
+GRID_FIGURE_DPI = 150
+HEATMAP_DPI = 140
+# Heatmaps with more rows or columns than this get the larger canvas.
+LARGE_MATRIX = 25
+# Heatmap labels turn white on dark cells: above this absolute correlation,
+# or above this share of the colour scale.
+CORRELATION_DARK = 0.55
+DARK_CELL_SHARE = 0.6
 LABELS = {
     "log_gdp_o_lag": "Exporter GDP, log, t−1",
     "log_gdp_d_lag": "Importer GDP, log, t−1",
@@ -114,13 +125,13 @@ def cleaning_waterfall(audit: pd.Series, out: Path) -> None:
         labels,
         np.array(kept) / 1e6,
         bottom=np.array(bottoms) / 1e6,
-        color=[COLORS[0], *([COLORS[1]] * 4), COLORS[0]],
+        color=[COLORS[0], *([COLORS[1]] * (len(labels) - 2)), COLORS[0]],
     )
     for i, (height, bottom) in enumerate(zip(kept, bottoms, strict=True)):
         ax.text(
             i,
             (height + bottom) / 1e6 + 0.035,
-            f"{'-' if 0 < i < 5 else ''}{height:,}",
+            f"{'-' if 0 < i < len(labels) - 1 else ''}{height:,}",
             ha="center",
             fontsize=9,
         )
@@ -130,7 +141,7 @@ def cleaning_waterfall(audit: pd.Series, out: Path) -> None:
         title=f"Filtering leaves {totals[-1]:,} observed positive bilateral flows",
     )
     ax.tick_params(axis="x", labelrotation=12)
-    fig.savefig(out / "cleaning_waterfall.png", dpi=180)
+    fig.savefig(out / "cleaning_waterfall.png", dpi=FIGURE_DPI)
     plt.close(fig)
 
 
@@ -164,7 +175,7 @@ def gdp_gap_plot(by_economy: pd.DataFrame, out: Path, top: int = 15) -> None:
         xlabel="Positive flows removed · first–last affected year (years affected)",
         title=f"Top {len(shown)} of {len(by_economy)} economies lacking lagged GDP",
     )
-    fig.savefig(out / "gdp_gaps.png", dpi=180)
+    fig.savefig(out / "gdp_gaps.png", dpi=FIGURE_DPI)
     plt.close(fig)
 
 
@@ -242,7 +253,7 @@ def reciprocal_scatter(pairs: pd.DataFrame, out: Path) -> None:
         ha="left",
         va="bottom",
     )
-    fig.savefig(out / "reciprocal_trade.png", dpi=180)
+    fig.savefig(out / "reciprocal_trade.png", dpi=FIGURE_DPI)
     plt.close(fig)
 
 
@@ -269,7 +280,7 @@ def mirror_scatter(mirrors: pd.DataFrame, out: Path) -> None:
                 "BACI exports, log",
             )
     fig.suptitle("Contemporary declarations closely track the prediction target")
-    fig.savefig(out / "mirror_trade.png", dpi=180)
+    fig.savefig(out / "mirror_trade.png", dpi=FIGURE_DPI)
     plt.close(fig)
 
 
@@ -298,11 +309,11 @@ def feature_correlation(matrix: pd.DataFrame, out: Path) -> None:
                 ha="center",
                 va="center",
                 fontsize=8,
-                color="white" if abs(value) > 0.55 else "black",
+                color="white" if abs(value) > CORRELATION_DARK else "black",
             )
     ax.set_title("GDP and population share more variation than distance and remoteness")
     fig.colorbar(color, ax=ax, label="Pearson correlation")
-    fig.savefig(out / "feature_correlation.png", dpi=180)
+    fig.savefig(out / "feature_correlation.png", dpi=FIGURE_DPI)
     plt.close(fig)
 
 
@@ -353,7 +364,7 @@ def plot_target_correlation(table: pd.DataFrame, out: Path) -> None:
             f"{label(strongest)} (Spearman {table.spearman.iloc[0]:.2f})"
         ),
     )
-    fig.savefig(out / "target_correlation.png", dpi=180)
+    fig.savefig(out / "target_correlation.png", dpi=FIGURE_DPI)
     plt.close(fig)
 
 
@@ -395,7 +406,7 @@ def plot_conditioned_distance(summary: pd.DataFrame, out: Path) -> None:
     )
     ax.margins(x=0.13)
     ax.set_xlim(left=0, right=summary.distance_km.max() * 1.18)
-    fig.savefig(out / "distance_by_gdp.png", dpi=180)
+    fig.savefig(out / "distance_by_gdp.png", dpi=FIGURE_DPI)
     plt.close(fig)
 
 
@@ -442,7 +453,7 @@ def plot_annual_composition(annual: pd.DataFrame, out: Path) -> None:
     trade.set(xlabel="Trade year", ylabel="Mean log exports", xlim=(1995.5, 2026))
     trade.set_xticks([1996, 2000, 2005, 2010, 2015, 2020])
     fig.suptitle("Pairs first observed after 1996 tend to trade less", fontsize=13)
-    fig.savefig(out / "annual_composition.png", dpi=180)
+    fig.savefig(out / "annual_composition.png", dpi=FIGURE_DPI)
     plt.close(fig)
 
 
@@ -472,7 +483,7 @@ def target_distribution(target: pd.Series, out: Path) -> None:
         title=f"Logs: skewness {np.log(positive).skew():.2f}",
     )
     fig.suptitle("Exports are extremely right-skewed; the log is close to symmetric")
-    fig.savefig(out / "target_distribution.png", dpi=180)
+    fig.savefig(out / "target_distribution.png", dpi=FIGURE_DPI)
     plt.close(fig)
 
 
@@ -497,7 +508,7 @@ def plot_annual_target(annual: pd.DataFrame, out: Path) -> None:
     axes[1].set(xlabel="Year", ylabel="Positive trade (USD trillions)")
     for ax in axes:
         ax.grid(alpha=0.2)
-    fig.savefig(out / "annual_target.png", dpi=180)
+    fig.savefig(out / "annual_target.png", dpi=FIGURE_DPI)
     plt.close(fig)
 
 
@@ -525,7 +536,7 @@ def missingness_matrix(
     ax.set_yticks(range(len(coverage.index)), coverage.index, fontsize=9)
     ax.set(xlabel="Year", ylabel="CEPII source column", title=title)
     fig.colorbar(heat, ax=ax, label="Missing observations (%)", shrink=0.6)
-    fig.savefig(out / f"{name}.png", dpi=140)
+    fig.savefig(out / f"{name}.png", dpi=HEATMAP_DPI)
     plt.close(fig)
 
 
@@ -608,7 +619,7 @@ def measurement_densities(frame: pd.DataFrame, columns: list[str], out: Path) ->
     for ax in list(axes.flat)[len(columns) :]:
         ax.set_visible(False)
     path = out / "measurement_densities.png"
-    fig.savefig(path, dpi=150)
+    fig.savefig(path, dpi=GRID_FIGURE_DPI)
     plt.close(fig)
     return path
 
@@ -634,8 +645,8 @@ def association_heatmap(
     Returns:
         None.
     """
-    width = 15 if matrix.shape[1] > 25 else 9
-    height = 13 if matrix.shape[0] > 25 else 6
+    width = 15 if matrix.shape[1] > LARGE_MATRIX else 9
+    height = 13 if matrix.shape[0] > LARGE_MATRIX else 6
     fig, ax = plt.subplots(figsize=(width, height), layout="constrained")
     cmap = plt.get_cmap("RdBu_r" if signed else "viridis").with_extremes(bad="#e5e9ed")
     heat = ax.imshow(matrix, cmap=cmap, aspect="auto", vmin=-1 if signed else 0, vmax=1)
@@ -643,7 +654,7 @@ def association_heatmap(
     ax.set_yticks(range(matrix.shape[0]), matrix.index, fontsize=7)
     ax.set_title(title)
     fig.colorbar(heat, ax=ax, label=color_label, shrink=0.8)
-    fig.savefig(out / f"{name}.png", dpi=140)
+    fig.savefig(out / f"{name}.png", dpi=HEATMAP_DPI)
     plt.close(fig)
 
 
@@ -676,7 +687,7 @@ def concept_heatmaps(
                 ha="center",
                 va="center",
                 fontsize=9,
-                color="white" if value > 0.6 else "black",
+                color="white" if value > DARK_CELL_SHARE else "black",
             )
         names = list(matrix.columns)
         ax.set_xticks(range(len(names)), names, rotation=45, ha="right", fontsize=8)
@@ -693,7 +704,7 @@ def concept_heatmaps(
     fig.suptitle(
         "Versions of each concept: association in the study population", fontsize=13
     )
-    fig.savefig(out / "concept_associations.png", dpi=130)
+    fig.savefig(out / "concept_associations.png", dpi=HEATMAP_DPI)
     plt.close(fig)
 
 
@@ -707,6 +718,7 @@ def show(name: str, out: Path) -> None:
     Returns:
         None.
     """
+    # IPython is needed only inside a notebook, so it is imported on use.
     from IPython.display import Image, display
 
     display(Image(filename=str(out / name)))
@@ -753,7 +765,7 @@ def plot_predictions(
     }
     winner = min(errors, key=lambda name: errors[name])
     fig.suptitle(f"{winner} gives the lowest held-out log RMSE ({errors[winner]:.2f})")
-    fig.savefig(out / "predicted_actual.png", dpi=180)
+    fig.savefig(out / "predicted_actual.png", dpi=FIGURE_DPI)
     plt.close(fig)
 
 
@@ -811,7 +823,7 @@ def plot_pdp(grid: pd.DataFrame, out: Path, ice: pd.DataFrame | None = None) -> 
         ax.set(xlabel=label(feature), ylabel="Mean predicted log exports")
     axes.flat[-1].axis("off")
     fig.suptitle("Mean predictions rise with both partners' GDP and fall with distance")
-    fig.savefig(out / "pdp.png", dpi=180)
+    fig.savefig(out / "pdp.png", dpi=FIGURE_DPI)
     plt.close(fig)
 
 
@@ -860,7 +872,7 @@ def plot_calibration(out: Path) -> None:
             f"Mean gap per ventile: {gaps[closer]:.2f} vs {gaps[other]:.2f} log points"
         ),
     )
-    fig.savefig(out / "calibration.png", dpi=180)
+    fig.savefig(out / "calibration.png", dpi=FIGURE_DPI)
     plt.close(fig)
 
 
@@ -905,7 +917,7 @@ def plot_ale(out: Path) -> None:
         ax.set(xlabel=label(feature))
     axes[0].set(ylabel="Centered effect on log exports")
     fig.suptitle("Accumulated local effects: distance and remoteness")
-    fig.savefig(out / "ale.png", dpi=180)
+    fig.savefig(out / "ale.png", dpi=FIGURE_DPI)
     plt.close(fig)
 
 
@@ -965,7 +977,7 @@ def plot_lorenz(
     ax.add_patch(
         Rectangle((0.90, 0), 0.09, 0.25, fill=False, edgecolor="#76848c", alpha=0.5)
     )
-    fig.savefig(out / "lorenz.png", dpi=180)
+    fig.savefig(out / "lorenz.png", dpi=FIGURE_DPI)
     plt.close(fig)
 
 
@@ -1019,7 +1031,7 @@ def plot_shap(
     )
     if scatter is not None:
         fig.colorbar(scatter, ax=ax, label="Input value percentile")
-    fig.savefig(out / "shap_beeswarm.png", dpi=180)
+    fig.savefig(out / "shap_beeswarm.png", dpi=FIGURE_DPI)
     plt.close(fig)
 
 
@@ -1085,7 +1097,7 @@ def plot_learning_curve(trace: pd.DataFrame, markers: pd.DataFrame, out: Path) -
         title="Validation loss after each stopping decision",
     )
     zoom.margins(y=0.23)
-    fig.savefig(out / "learning_curve.png", dpi=180)
+    fig.savefig(out / "learning_curve.png", dpi=FIGURE_DPI)
     plt.close(fig)
 
 
@@ -1141,7 +1153,7 @@ def plot_search_history(trials: pd.DataFrame, out: Path) -> None:
     )
     ax.xaxis.set_major_locator(MaxNLocator(integer=True))
     ax.margins(y=0.12)
-    fig.savefig(out / "search_history.png", dpi=150)
+    fig.savefig(out / "search_history.png", dpi=GRID_FIGURE_DPI)
     plt.close(fig)
 
 
@@ -1181,7 +1193,7 @@ def plot_year_errors(errors: pd.DataFrame, out: Path) -> None:
         ),
     )
     ax.margins(x=0.09)
-    fig.savefig(out / "year_errors.png", dpi=150)
+    fig.savefig(out / "year_errors.png", dpi=GRID_FIGURE_DPI)
     plt.close(fig)
 
 
@@ -1226,7 +1238,7 @@ def plot_cell_errors(errors: pd.DataFrame, out: Path) -> None:
                 ha="center",
                 va="center",
                 fontsize=8,
-                color="white" if value > 0.6 * upper else "black",
+                color="white" if value > DARK_CELL_SHARE * upper else "black",
             )
         ax.set_xticks(range(len(columns)), distance_labels, rotation=30, ha="right")
         ax.set_yticks(range(rows), gdp_labels)
@@ -1240,5 +1252,5 @@ def plot_cell_errors(errors: pd.DataFrame, out: Path) -> None:
         f"LightGBM has the lower test-pair error in {lower_cells} of "
         f"{grids['GLM'].size} cells"
     )
-    fig.savefig(out / "cell_errors.png", dpi=150)
+    fig.savefig(out / "cell_errors.png", dpi=GRID_FIGURE_DPI)
     plt.close(fig)
