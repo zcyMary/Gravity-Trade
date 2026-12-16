@@ -175,3 +175,4 @@ To record runs with MLflow, use the `tracking` environment. `pixi run --locked -
 
 - AI helped draft function docstrings describing the inputs and return values, and suggested type annotations for function parameters and return values.
 - AI helped review and debug the code, identify issues, and tidy the formatting. It also checked the placement of module-level constants and shared settings near the top of the Python files.
+- I used AI to convert the report I wrote into LaTeX for typesetting and to generate the final PDF.
