@@ -35,6 +35,7 @@ from gravity_trade.preprocessing import (
     LGBM_FEATURES,
     LINKS,
     POLICIES,
+    validate_training_data,
 )
 from gravity_trade.tuning import trial_history, tune, tuning_sample
 
@@ -396,6 +397,7 @@ def main() -> None:
     manifest = MODEL_RESULTS / "run_manifest.json"
     manifest.unlink(missing_ok=True)
     data = pd.read_parquet(PREPARED)
+    validate_training_data(data)
     train, test = split_pairs(data)
     fitted, chosen = fit_primary(train, MODEL_RESULTS)
     trials = trial_history(pd.read_csv(MODEL_RESULTS / "cv_lgbm.csv"))

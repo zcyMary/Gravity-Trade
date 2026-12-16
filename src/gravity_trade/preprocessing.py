@@ -252,6 +252,29 @@ def validate_prepared(data: pd.DataFrame) -> None:
         raise ValueError("Prepared pair_id does not match the two endpoint codes.")
 
 
+def validate_training_data(data: pd.DataFrame) -> None:
+    """Check prepared data before training against the current configuration.
+
+    The prepared file is written by prepare, so it can be older than
+    config.yaml. Training stops if the file breaks the prepared-data checks
+    or if its trade years differ from the configured target years.
+
+    Args:
+        data: Prepared observations read from data/gravity.parquet.
+
+    Returns:
+        None.
+    """
+    validate_prepared(data)
+    covered = (int(data.year.min()), int(data.year.max()))
+    if covered != TARGET_YEARS:
+        raise ValueError(
+            f"Prepared data cover {covered[0]}-{covered[1]}, but config.yaml asks "
+            f"for {TARGET_YEARS[0]}-{TARGET_YEARS[1]}. "
+            "Run `pixi run --locked prepare` again."
+        )
+
+
 def save_prepared(
     data: pd.DataFrame,
     audit: pd.Series,
