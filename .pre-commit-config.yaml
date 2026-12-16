@@ -1,3 +1,5 @@
+# The EDA notebook is committed with its outputs, so it can be read without
+# running it. Every hook therefore skips that folder, including the output check.
 exclude: ^notebooks/executed/
 repos:
   - repo: local
