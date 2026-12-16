@@ -167,7 +167,7 @@ The code checks look at the code itself: formatting, linting, type hints, notebo
 pixi run --locked pre-commit run --all-files
 ```
 
-During development, the same checks ran automatically before every commit through a Git hook, installed with `pixi run --locked pre-commit install`.
+During development, the same checks ran automatically before every commit through a Git hook, installed with `pixi run --locked pre-commit install`. GitHub Actions (`.github/workflows/ci.yml`) also runs the tests and all code checks on every pull request and every push to `main`.
 
 To record runs with MLflow, use the `tracking` environment. `pixi run --locked -e tracking track` logs the results already in `results/model_results/`, and `pixi run --locked -e tracking train-tracked` runs `train` first and then logs the new results.
 
