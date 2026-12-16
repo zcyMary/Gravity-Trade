@@ -146,3 +146,8 @@ pixi run --locked pre-commit run --all-files
 During development, the same checks ran automatically before every commit through a Git hook, installed with `pixi run --locked pre-commit install`.
 
 To record runs with MLflow, use the `tracking` environment. `pixi run --locked -e tracking track` logs the results already in `results/model_results/`, and `pixi run --locked -e tracking train-tracked` runs `train` first and then logs the new results.
+
+## AI assistance
+
+- AI helped draft function docstrings describing the inputs and return values, and suggested type annotations for function parameters and return values.
+- AI helped review and debug the code, identify issues, and tidy the formatting. It also checked the placement of module-level constants and shared settings near the top of the Python files.
