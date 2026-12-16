@@ -1,6 +1,7 @@
 """Test the cleaning contract on a two-country panel."""
 
 import math
+import re
 from collections.abc import Callable
 
 import numpy as np
@@ -13,8 +14,10 @@ from gravity_trade.preprocessing import (
     FEATURES,
     GLM_FEATURES,
     LEGAL_ORIGINS,
+    TARGET_YEARS,
     clean,
     prediction_inputs,
+    validate_training_data,
 )
 
 
@@ -134,3 +137,38 @@ def test_prediction_inputs_allow_imputed_gaps_and_reject_unknown_models() -> Non
     assert prediction_inputs(rows, "LGBM").diplo_disagreement.isna().sum() == 1
     with pytest.raises(ValueError, match="Unknown saved model"):
         prediction_inputs(rows, "PPML")
+
+
+def training_panel(years: range) -> pd.DataFrame:
+    """Return one valid directed pair observed in each of the given years."""
+    return pd.DataFrame(
+        {
+            "year": list(years),
+            "iso3_o": "AAA",
+            "iso3_d": "BBB",
+            "pair_id": "AAA|BBB",
+            "tradeflow_baci": 20.0,
+            "log_trade": math.log(20.0),
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("first", "last", "message"),
+    [
+        (TARGET_YEARS[0], TARGET_YEARS[1], None),
+        (TARGET_YEARS[0], TARGET_YEARS[1] - 5, "Run `pixi run --locked prepare`"),
+        (TARGET_YEARS[0] + 1, TARGET_YEARS[1], "Run `pixi run --locked prepare`"),
+        (TARGET_YEARS[0], TARGET_YEARS[1] + 1, "Invalid prepared trade amount or year"),
+    ],
+)
+def test_training_data_must_cover_configured_years(
+    first: int, last: int, message: str | None
+) -> None:
+    """Stop training when the prepared file and config.yaml disagree on years."""
+    data = training_panel(range(first, last + 1))
+    if message is None:
+        validate_training_data(data)
+    else:
+        with pytest.raises(ValueError, match=re.escape(message)):
+            validate_training_data(data)
