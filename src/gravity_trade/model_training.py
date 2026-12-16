@@ -119,7 +119,7 @@ def feature_ladder(
     """Compare nested feature sets on a fixed holdout and fixed hyperparameters.
 
     Args:
-        name: Model name or source feature key, as applicable.
+        name: Model to refit for each feature block: GLM or LGBM.
         train: Prepared observations assigned to training.
         test: Prepared observations assigned to the evaluation partition.
         params: Selected hyperparameters for the final estimator.
@@ -138,7 +138,9 @@ def feature_ladder(
     workers = min(len(blocks), CONFIG["lgbm"]["threads"]) if name == "LGBM" else 1
 
     def fit_block(block: tuple[str, list[str]]) -> dict[str, Any]:
-        """Execute the fit block step.
+        """Fit the model on one feature block and score it on the holdout.
+
+        The model is fitted on the tuning sample with the selected settings.
 
         Args:
             block: Feature block label and ordered predictor names.
@@ -252,7 +254,9 @@ def alternative_models(
     }
 
     def curve(constrained: bool) -> dict[str, Any]:
-        """Execute the curve step.
+        """Fit LightGBM with or without monotone constraints and score it.
+
+        The model is fitted on the tuning sample with numeric inputs only.
 
         Args:
             constrained: Whether to impose LightGBM's expected directional constraints.

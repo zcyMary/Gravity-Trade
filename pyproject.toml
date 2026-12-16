@@ -13,6 +13,14 @@ dependencies = ["numpy", "scipy", "pandas", "pyarrow", "scikit-learn", "lightgbm
 gravity-prepare = "gravity_trade.preprocessing:main"
 gravity-train = "gravity_trade.model_training:main"
 
+[tool.ruff.lint]
+# Pyflakes, pycodestyle (including line length), import order, modern syntax,
+# likely bugs and Google-style docstrings.
+select = ["E", "F", "I", "UP", "B", "D"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
 [tool.mypy]
 mypy_path = "src"
 explicit_package_bases = true

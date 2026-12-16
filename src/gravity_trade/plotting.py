@@ -1176,7 +1176,9 @@ def plot_year_errors(errors: pd.DataFrame, out: Path) -> None:
     ax.set(
         xlabel="Year",
         ylabel="Holdout log-trade MSE",
-        title=f"{leader} has the lower test-pair error in {wins} of {len(errors)} years",
+        title=(
+            f"{leader} has the lower test-pair error in {wins} of {len(errors)} years"
+        ),
     )
     ax.margins(x=0.09)
     fig.savefig(out / "year_errors.png", dpi=150)
