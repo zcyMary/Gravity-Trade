@@ -35,7 +35,7 @@ CEPII archive ──prepare──▶ data/gravity.parquet ──train──▶ r
    pixi self-update
    ```
 
-   Check the result with `pixi --version`. If Pixi was installed through a package manager such as Homebrew, `self-update` is not available: update it there instead (for example `brew upgrade pixi`), or reinstall it from the link above.
+   Check the result with `pixi --version`. The project has been installed successfully with Pixi 0.86.0 and 0.87.0; Pixi 0.81.0 rejects the lock file with `lock file not up-to-date with the workspace`. If Pixi was installed through a package manager such as Homebrew, `self-update` is not available: update it there instead (for example `brew upgrade pixi`), or reinstall it from the link above.
 3. Open a terminal and move into the project folder, the one containing `pixi.toml` and this README. For example:
 
    ```sh
@@ -81,16 +81,16 @@ pixi run --locked train
 
 To prepare the data and train the models in one go, run `pixi run --locked all` instead of steps 2 and 3.
 
-Training and evaluation took about 18 minutes in a verified run on an Apple Silicon Mac. The terminal prints the progress of each step.
+Training and evaluation took about 19 minutes in a verified run on an Apple M5 Pro Mac with LightGBM limited to 4 threads (`lgbm.threads` in `config.yaml`). The terminal prints the progress of each step.
 
 Inside `train`, the steps run in this order:
 
 1. Split the data by country pair: every year and both trade directions of a pair go to the same side. About 20% of pairs are held out for testing.
 2. Tune each model on 40% of the training pairs with three-fold cross-validation grouped by pair. The GLM uses a grid search and LightGBM an Optuna search with early stopping.
 3. Refit both models with the selected settings on all training rows.
-4. Score them on the held-out pairs, next to simple baselines (training mean, year means, a core gravity regression and a GLM without splines).
+4. Score them on the held-out pairs, next to simple baselines (training mean, year means, a core gravity regression and a linear GLM). The linear GLM has no splines, enters year as a number rather than as categories and is tuned separately, so its gap to the spline GLM is not due to the splines alone.
 5. Write diagnostics: a bootstrap interval for the difference between the models, errors by year and subgroup, calibration, feature importance, partial dependence and other model explanations.
-6. Run robustness checks: a feature ladder, a temporal check, monotone constraints, an additive LightGBM without interactions and a Poisson (PPML) model.
+6. Run robustness checks: a feature ladder, a temporal check, monotone constraints, an additive LightGBM without interactions and a Poisson (PPML) model. The temporal check and the random row split reuse the hyperparameters chosen in step 2, whose tuning sample includes 2016–2020 rows of other pairs, so they are sensitivity checks under fixed settings rather than independently tuned out-of-time or random-split benchmarks.
 7. Write `run_manifest.json` last. It records the code revision, settings, a checksum of the prepared data and the run time, so it only exists if the whole run finished.
 
 To try different settings, edit [config.yaml](config.yaml) and run `train` again. Run `prepare` again only if you change the data or the cleaning rules. Each run overwrites files of the same name in `results/model_results/`, so copy any results you want to keep first.
@@ -129,16 +129,16 @@ All outputs of `prepare` and `train` are in `results/model_results/`. The table 
 | `importance.csv`, `block_importance.csv` | Permutation importance of each feature and of each feature block |
 | `tree_gain.csv` | LightGBM split gain of each transformed feature |
 | `glm_coefficients.csv` | GLM coefficients in original feature units |
-| `pdp.csv`, `ice.csv`, `pdp.png` | Partial dependence of both models and individual conditional expectation curves (LightGBM) |
+| `pdp.csv`, `ice.csv`, `pdp.png` | Partial dependence of both models and individual conditional expectation curves (LightGBM). The remoteness panel shows LightGBM only, because the GLM uses country effects instead of remoteness |
 | `dalex_pdp.csv` | Check of the partial dependence against an independent DALEX computation |
 | `ale_distance.csv`, `ale_remoteness.csv`, `ale.png` | Accumulated local effects of distance and remoteness |
 | `shap_beeswarm.png` | TreeSHAP contributions of LightGBM's leading features |
 | `interactions.csv` | Pairwise interaction strength (Friedman's H²) of the core gravity inputs |
 | **Robustness checks** | |
-| `ladder.csv` | Scores as feature blocks are added one at a time |
+| `ladder.csv` | Scores as feature blocks are added one at a time, each fitted on the 40% tuning sample. The last row reuses the final model fitted on all training rows, so it changes the features and the training sample together and serves as a full-model reference |
 | `additive.csv` | LightGBM refitted with one feature per tree |
 | `monotonic.csv` | LightGBM with and without monotone constraints on GDP and distance |
-| `sensitivity.csv` | Scores under a temporal split and a random row split |
+| `sensitivity.csv` | Scores under a temporal split and a random row split, both with the primary hyperparameters held fixed |
 | `ppml.csv` | Core Poisson (PPML) gravity model fitted in levels |
 | **Run record** | |
 | `run_manifest.json` | Code revision, configuration, prepared-data checksum and run time |
@@ -182,6 +182,8 @@ During development, the same checks ran automatically before every commit throug
 To record runs with MLflow, use the `tracking` environment. `pixi run --locked -e tracking track` logs the results already in `results/model_results/`, and `pixi run --locked -e tracking train-tracked` runs `train` first and then logs the new results.
 
 ## AI assistance
+
+The AI tool used was Claude (Anthropic), through Claude Code. The uses were:
 
 - AI helped draft function docstrings describing the inputs and return values, and suggested type annotations for function parameters and return values.
 - AI helped review and debug the code, identify issues, and tidy the formatting. It also checked the placement of module-level constants and shared settings near the top of the Python files.
