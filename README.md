@@ -29,7 +29,13 @@ CEPII archive ──prepare──▶ data/gravity.parquet ──train──▶ r
 ## 1. Set up the project
 
 1. Extract the project ZIP.
-2. Install [Pixi](https://pixi.sh/latest/installation/) if you do not already have it.
+2. Install [Pixi](https://pixi.sh/latest/installation/) if you do not already have it. The project needs Pixi 0.86 or newer, so if Pixi is already installed, update it first:
+
+   ```sh
+   pixi self-update
+   ```
+
+   Check the result with `pixi --version`. If Pixi was installed through a package manager such as Homebrew, `self-update` is not available: update it there instead (for example `brew upgrade pixi`), or reinstall it from the link above.
 3. Open a terminal and move into the project folder, the one containing `pixi.toml` and this README. For example:
 
    ```sh
