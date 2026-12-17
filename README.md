@@ -35,7 +35,7 @@ CEPII archive ──prepare──▶ data/gravity.parquet ──train──▶ r
    pixi self-update
    ```
 
-   Check the result with `pixi --version`. The project has been installed successfully with Pixi 0.86.0 and 0.87.0; Pixi 0.81.0 rejects the lock file with `lock file not up-to-date with the workspace`. If Pixi was installed through a package manager such as Homebrew, `self-update` is not available: update it there instead (for example `brew upgrade pixi`), or reinstall it from the link above.
+   Check the result with `pixi --version`. If Pixi was installed through a package manager such as Homebrew, `self-update` is not available: update it there instead (for example `brew upgrade pixi`), or reinstall it from the link above.
 3. Open a terminal and move into the project folder, the one containing `pixi.toml` and this README. For example:
 
    ```sh
