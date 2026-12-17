@@ -81,7 +81,7 @@ pixi run --locked train
 
 To prepare the data and train the models in one go, run `pixi run --locked all` instead of steps 2 and 3.
 
-Training and evaluation took about 19 minutes in a verified run on an Apple M5 Pro Mac with LightGBM limited to 4 threads (`lgbm.threads` in `config.yaml`). The terminal prints the progress of each step.
+Training and evaluation took about 19 minutes in a verified run on an Apple M5 Pro Mac with LightGBM limited to 4 threads (`lgbm.threads` in `config.yaml`), so the run time may differ on other computers. The terminal prints the progress of each step.
 
 Inside `train`, the steps run in this order:
 
